@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>首页 · 质量管理 QMS</title>
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/assets/ui.css">
+<link rel="stylesheet" href="/assets/theme.css">
+</head>
+<body>
+<script src="/assets/echarts.min.js"></script>
+<script src="/assets/app.js"></script>
+<script src="/assets/ui.js"></script>
+<script>
+(function () {
+  var tabKey = 'd8';
+  var homeData = null;
+
+  QMS.page('首页', '首页').then(function (root) {
+    root.innerHTML = '<div id="home-wrap"><div class="empty"><p>正在加载…</p></div></div>';
+    return QMS.api.get('/api/home');
+  }).then(function (d) {
+    homeData = d;
+    render();
+  }).catch(function (e) {
+    document.getElementById('home-wrap').innerHTML =
+      '<div class="card"><div class="empty"><p>加载失败：' + QMS.esc(e.message) + '</p>' +
+      '<button class="btn primary" onclick="location.reload()">重新加载</button></div></div>';
+  });
+
+  var QUICK = [
+    ['8D客诉流程', '/list?m=d8', '客'], ['质量问题反馈', '/list?m=feedback', '馈'],
+    ['质量问题改善', '/list?m=improve', '改'], ['来料检验单', '/list?m=iqc', '来'],
+    ['首件检验单', '/list?m=pqc', '首'], ['产品检验单', '/list?m=fqc', '品'],
+    ['发/退货检验单', '/list?m=oqc', '发'], ['库存检验单', '/list?m=stock', '库']
+  ];
+  var BOARDS = [
+    ['质量反馈统计', '/dashboard?m=feedback'], ['IQC来料质量统计', '/dashboard?m=iqc'],
+    ['IPQC工序质量统计', '/dashboard?m=pqc'], ['FQC成品质量统计', '/dashboard?m=fqc'],
+    ['OQC货品质量统计', '/dashboard?m=oqc'], ['库存质量统计', '/dashboard?m=stock']
+  ];
+  var TABS = [['d8', '客诉反馈'], ['feedback', '问题反馈'], ['iqc', 'IQC来料质检'],
+    ['pqc', 'IPQC工序质检'], ['fqc', 'FQC产品质检'], ['oqc', 'OQC发退货质检'], ['stock', '库存质检']];
+
+  function render() {
+    var d = homeData;
+    var today = new Date();
+    var html = '';
+    html += '<div class="banner"><div><h1>质量管理 QMS</h1>' +
+      '<p>来料 · 工序 · 成品 · 发货 全流程质量管控，问题闭环与客诉改善一站式办理</p></div>' +
+      '<div class="right">' + today.getFullYear() + ' 年 ' + (today.getMonth() + 1) + ' 月 ' + today.getDate() + ' 日<br>' +
+      '数据全部保存在本机</div></div>';
+
+    html += '<div class="card"><div class="card-h"><div class="t">快捷办理</div>' +
+      '<div class="sub">常用单据一键新建 <a class="btn sm" href="/m">手机录入</a></div></div><div class="quick">';
+    QUICK.forEach(function (q) {
+      html += '<a class="qbtn" href="' + q[1] + '&new=1"><span class="ico">' + q[2] + '</span>' + q[0] + '</a>';
+    });
+    html += '</div></div>';
+
+    html += '<div class="card"><div class="card-h"><div class="t">快捷看板</div>' +
+      '<div class="sub">点击进入统计分析</div></div><div class="quick" style="grid-template-columns:repeat(3,1fr)">';
+    BOARDS.forEach(function (b) {
+      html += '<a class="qbtn" href="' + b[1] + '"><span class="ico">图</span>' + b[0] + '</a>';
+    });
+    html += '</div></div>';
+
+    html += '<div class="kpis" style="margin-bottom:16px">';
+    d.kpi.forEach(function (k, i) {
+      html += '<div class="kpi ' + ['', 'r', 'o', 'g'][i] + '" onclick="location.href=\'' + k.url + '\'">' +
+        '<div class="bar"></div><div class="lbl">' + k.label + '</div>' +
+        '<div class="val">' + k.value + '<small>' + k.unit + '</small></div></div>';
+    });
+    html += '</div>';
+
+    html += '<div class="two">';
+    html += '<div class="card"><div class="card-h"><div class="t">客诉数量时间趋势</div>' +
+      '<div class="sub">近 12 个月</div></div><div id="c-trend" class="chart"></div></div>';
+    html += '<div class="card"><div class="card-h"><div class="t">待办提醒</div>' +
+      '<div class="sub">按状态汇总</div></div><div id="todo"></div></div>';
+    html += '</div>';
+
+    html += '<div class="card"><div class="card-h"><div class="t">各类型质检反馈统计</div>' +
+      '<div class="sub">切换页签查看各模块</div></div>';
+    html += '<div class="tabs" id="tabs">' + TABS.map(function (t) {
+      return '<div class="tab' + (t[0] === tabKey ? ' active' : '') + '" data-k="' + t[0] + '">' + t[1] + '</div>';
+    }).join('') + '</div><div id="tabbody"></div></div>';
+
+    html += '<div class="card"><div class="card-h"><div class="t">最近客诉</div>' +
+      '<a class="btn sm" href="/list?m=d8">查看全部</a></div><div id="recent"></div></div>';
+
+    document.getElementById('home-wrap').innerHTML = html;
+
+    document.querySelectorAll('#tabs .tab').forEach(function (t) {
+      t.onclick = function () {
+        tabKey = t.dataset.k;
+        document.querySelectorAll('#tabs .tab').forEach(function (x) { x.classList.remove('active'); });
+        t.classList.add('active');
+        renderTab();
+      };
+    });
+
+    var tr = d.trend;
+    QMS.chart.line(document.getElementById('c-trend'), tr.x, tr.series, { gap: false });
+
+    var todo = document.getElementById('todo');
+    if (!d.todo.length) {
+      todo.innerHTML = '<div class="empty" style="padding:26px"><p>暂无待办，全部单据已处理完毕</p></div>';
+    } else {
+      todo.innerHTML = d.todo.map(function (t) {
+        return '<div class="set-row"><div class="k" style="width:auto;flex:1">' + t.label + '</div>' +
+          '<div><span class="pill orange">' + t.count + ' 条</span> <a class="btn sm" href="' + t.url + '">去处理</a></div></div>';
+      }).join('');
+    }
+
+    document.getElementById('recent').appendChild(QMS.table({
+      columns: [
+        { key: 'code', label: '客诉单编号', render: function (r) { return '<a href="/form?m=d8&id=' + r.id + '">' + QMS.esc(r.code) + '</a>'; } },
+        { key: 'complaint_time', label: '投诉时间' },
+        { key: 'customer', label: '客户名称' },
+        { key: 'product_name', label: '产品名称' },
+        { key: 'failure_mode', label: '失效模式' },
+        { key: 'severity', label: '严重程度', render: function (r) { return QMS.pill(r.severity); } },
+        { key: 'status', label: '状态', render: function (r) { return QMS.pill(r.status); } }
+      ],
+      rows: d.recent, emptyText: '暂无客诉记录'
+    }));
+    renderTab();
+  }
+
+  function renderTab() {
+    var d = homeData;
+    var t = d.tabs[tabKey];
+    var box = document.getElementById('tabbody');
+    if (!t) { box.innerHTML = ''; return; }
+    var h = '<div class="kpis" style="grid-template-columns:repeat(4,1fr);margin-bottom:14px">';
+    t.kpis.forEach(function (k, i) {
+      h += '<div class="kpi ' + ['', 'g', 'o', 'r'][i % 4] + '" style="cursor:default"><div class="bar"></div>' +
+        '<div class="lbl">' + k.label + '</div><div class="val">' +
+        (k.value === null || k.value === undefined ? '—' : k.value) + '<small>' + k.unit + '</small></div></div>';
+    });
+    h += '</div>';
+    h += '<div id="tab-chart" class="chart sm"></div>';
+    h += '<div style="text-align:right;margin-top:8px">' +
+      (t.url ? '<a class="btn sm" href="' + t.url + '">查看详细看板 →</a>' : '<a class="btn sm" href="/list?m=d8">查看客诉列表 →</a>') +
+      '</div>';
+    box.innerHTML = h;
+    var c = document.getElementById('tab-chart');
+    QMS.chart.line(c, t.trend.x, t.trend.series, { gap: true });
+    c.style.height = '240px';
+    var ch = echarts.getInstanceByDom(c);
+    if (ch) ch.resize();
+  }
+})();
+</script>
+</body>
+</html>

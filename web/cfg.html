@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>系统配置 · 质量管理 QMS</title>
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/assets/ui.css">
+<link rel="stylesheet" href="/assets/theme.css">
+</head>
+<body>
+<script src="/assets/echarts.min.js"></script>
+<script src="/assets/app.js"></script>
+<script src="/assets/ui.js"></script>
+<script>
+(function () {
+  var MODE = location.pathname.replace(/\/+$/, '').split('/').pop();  // form | views | dash | print
+  var MODE_META = {
+    form:  { title: '表单配置', sub: '显示 / 必填 / 顺序 / 分组名，配置优先于默认；禁止新增字段与改名' },
+    views: { title: '视图管理', sub: '设默认 / 复制 / 删除；新建视图请在列表页「保存为视图」' },
+    dash:  { title: '看板配置', sub: '三列栅格，组件选预置指标；指标由后端注册表提供，不允许传 SQL' },
+    print: { title: '打印模板', sub: '标题 / 单据字段 / 明细列 / 签核角色 / 页脚，右侧 A4 实时预览' }
+  };
+  var mm = MODE_META[MODE] || MODE_META.form;
+  var root = null;
+  var modules = [];          // [{m, label}]
+  var curM = null;           // 当前模块 / scope
+  var meta = null;           // /api/meta
+  var REG = [];              // /api/metrics
+
+  QMS.page('系统配置', '系统配置').then(function (c) {
+    root = c;
+    root.innerHTML = '<div class="page-title">' + mm.title +
+      '<span class="sub">' + mm.sub + '</span></div><div id="cfg-body"></div>';
+    return QMS.api.get('/api/stats');
+  }).then(function (s) {
+    modules = s.biz.slice();
+    document.getElementById('cfg-body').innerHTML = '<div class="card" style="padding:10px 16px;display:flex;gap:8px;align-items:center">' +
+      '<span style="color:#6B7280">' + (MODE === 'dash' ? '看板范围' : '业务单据') + '</span>' +
+      '<select id="cfg-m" style="height:32px;border:1px solid #E5E7EB;border-radius:6px;padding:0 8px;min-width:180px"></select>' +
+      '<span class="spacer" style="flex:1"></span><span id="cfg-actions"></span></div>' +
+      '<div id="cfg-main" style="margin-top:14px"></div>';
+    var sel = document.getElementById('cfg-m');
+    if (MODE === 'dash') {
+      var opts = [['overview', '统计分析（总览）']].concat(
+        modules.map(function (x) { return [x.m, x.label]; }),
+        [['feedback', '质量反馈统计'], ['d8', '客诉反馈看板']]);
+      opts.forEach(function (o) {
+        var op = document.createElement('option');
+        op.value = o[0]; op.textContent = o[1];
+        sel.appendChild(op);
+      });
+    } else {
+      modules.forEach(function (x) {
+        var op = document.createElement('option');
+        op.value = x.m; op.textContent = x.label;
+        sel.appendChild(op);
+      });
+    }
+    curM = sel.value;
+    sel.onchange = function () { curM = sel.value; render(); };
+    render();
+  }).catch(function (e) {
+    if (document.getElementById('cfg-body')) {
+      document.getElementById('cfg-body').innerHTML =
+        '<div class="card"><div class="empty"><p>加载失败：' + QMS.esc(e.message) + '</p></div></div>';
+    }
+  });
+
+  function setActions(html) { document.getElementById('cfg-actions').innerHTML = html; }
+
+  function render() {
+    if (MODE === 'form') renderForm();
+    else if (MODE === 'views') renderViews();
+    else if (MODE === 'dash') renderDash();
+    else renderPrint();
+  }
+
+  /* ================= 表单配置 ================= */
+  function renderForm() {
+    var body = document.getElementById('cfg-main');
+    body.innerHTML = '<div class="empty" style="padding:26px"><p>加载中…</p></div>';
+    Promise.all([
+      QMS.api.get('/api/meta', { m: curM }),
+      QMS.api.get('/api/form_cfg', { m: curM })
+    ]).then(function (r) {
+      meta = r[0];
+      var cfg = r[1] || {};
+      // 行模型：默认 = 元数据；配置 > 默认
+      var rows = meta.fields.map(function (f, i) {
+        var c = cfg[f.n] || {};
+        return { field: f.n, label: f.l, type: f.t, group: f.g,
+          visible: c.visible === undefined ? 1 : c.visible,
+          required: c.required === undefined ? (f.r ? 1 : 0) : c.required,
+          grp: c.grp || f.g, seq: c.seq === undefined ? i : c.seq };
+      });
+      rows.sort(function (a, b) { return a.seq - b.seq; });
+
+      function draw() {
+        var h = '<div class="card"><div class="card-h"><div class="t">字段配置</div>' +
+          '<div class="sub">上移/下移调整顺序；「显示」关闭后表单与校验均跳过；「必填」覆盖默认（配置 &gt; 默认）</div></div>' +
+          '<table class="grid"><thead><tr><th style="width:70px">顺序</th><th>字段</th><th style="width:110px">默认分组</th>' +
+          '<th style="width:110px">显示</th><th style="width:110px">必填</th><th>显示分组名</th></tr></thead><tbody>';
+        rows.forEach(function (r, i) {
+          h += '<tr data-f="' + r.field + '">' +
+            '<td><button class="btn sm" data-mv="-1" ' + (i === 0 ? 'disabled' : '') + '>↑</button> ' +
+            '<button class="btn sm" data-mv="1" ' + (i === rows.length - 1 ? 'disabled' : '') + '>↓</button></td>' +
+            '<td><b>' + QMS.esc(r.label) + '</b> <span style="color:#9CA3AF">' + r.field + ' · ' + r.type + '</span></td>' +
+            '<td>' + QMS.esc(r.group) + '</td>' +
+            '<td><input type="checkbox" class="ck-v" ' + (r.visible ? 'checked' : '') + '></td>' +
+            '<td><input type="checkbox" class="ck-r" ' + (r.required ? 'checked' : '') + '></td>' +
+            '<td><input type="text" class="in-grp" value="' + QMS.esc(r.grp) + '" maxlength="20"></td></tr>';
+        });
+        h += '</tbody></table></div>';
+        body.innerHTML = h;
+        body.querySelectorAll('tr[data-f]').forEach(function (tr, i) {
+          tr.querySelector('[data-mv="-1"]').onclick = function () {
+            if (i > 0) { var t = rows[i - 1]; rows[i - 1] = rows[i]; rows[i] = t; draw(); }
+          };
+          tr.querySelector('[data-mv="1"]').onclick = function () {
+            if (i < rows.length - 1) { var t = rows[i + 1]; rows[i + 1] = rows[i]; rows[i] = t; draw(); }
+          };
+          tr.querySelector('.ck-v').onchange = function () { rows[i].visible = this.checked ? 1 : 0; };
+          tr.querySelector('.ck-r').onchange = function () { rows[i].required = this.checked ? 1 : 0; };
+          tr.querySelector('.in-grp').oninput = function () { rows[i].grp = this.value; };
+        });
+      }
+      draw();
+      setActions('<button class="btn primary" id="cfg-save">保存配置</button>' +
+        '<button class="btn" id="cfg-reset">恢复默认</button>');
+      document.getElementById('cfg-save').onclick = function () {
+        var payload = rows.map(function (r, i) {
+          return { field: r.field, visible: r.visible, required: r.required, seq: i, grp: r.grp };
+        });
+        QMS.api.post('/api/form_cfg/save?m=' + curM, { rows: payload }).then(function (j) {
+          QMS.toast(j.msg, 'ok');
+        }).catch(QMS.err);
+      };
+      document.getElementById('cfg-reset').onclick = function () {
+        QMS.api.post('/api/form_cfg/save?m=' + curM, { rows: [] }).then(function () {
+          QMS.toast('已恢复默认', 'ok');
+          renderForm();
+        }).catch(QMS.err);
+      };
+    }).catch(QMS.err);
+  }
+
+  /* ================= 视图管理 ================= */
+  function renderViews() {
+    var body = document.getElementById('cfg-main');
+    body.innerHTML = '<div class="empty" style="padding:26px"><p>加载中…</p></div>';
+    QMS.api.get('/api/views', { m: curM }).then(function (views) {
+      var h = '<div class="card"><div class="card-h"><div class="t">视图列表</div>' +
+        '<div class="sub">「设为默认」后打开列表自动应用</div></div>' +
+        (views.length ? '<table class="grid"><thead><tr><th>名称</th><th style="width:90px">默认</th>' +
+          '<th>条件摘要</th><th style="width:70px">列数</th><th style="width:150px">创建时间</th>' +
+          '<th style="width:210px">操作</th></tr></thead><tbody>' : '<div class="empty" style="padding:26px"><p>暂无视图</p></div>');
+      views.forEach(function (v) {
+        var conds = (v.filter && v.filter.conds) || [];
+        var sum = conds.map(function (c) {
+          var opTxt = { eq: '=', like: '含', in: '属于', range: '区间' }[c.op] || c.op;
+          var val = Array.isArray(c.v) ? c.v.join('~') : c.v;
+          return QMS.esc(c.f) + ' ' + opTxt + ' ' + QMS.esc(val === undefined ? '' : val);
+        }).join(' 且 ') || '—';
+        var colN = v.columns ? (v.columns.hidden ? v.columns.hidden.length : 0) : 0;
+        h += '<tr><td><b>' + QMS.esc(v.name) + '</b></td>' +
+          '<td>' + (v.is_default ? '<span class="pill green">默认</span>' : '<span style="color:#9CA3AF">—</span>') + '</td>' +
+          '<td style="max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + sum + '</td>' +
+          '<td>' + (colN ? '隐藏 ' + colN + ' 列' : '默认列') + '</td>' +
+          '<td>' + QMS.esc((v.created_at || '').slice(0, 16)) + '</td>' +
+          '<td><button class="btn sm" data-op="def" ' + (v.is_default ? 'disabled' : '') + '>设为默认</button> ' +
+          '<button class="btn sm" data-op="copy">复制</button> ' +
+          '<a class="btn sm" href="/list?m=' + curM + '&view=' + v.id + '">打开</a> ' +
+          '<button class="btn sm danger" data-op="del">删除</button></td></tr>';
+      });
+      if (views.length) h += '</tbody></table>';
+      h += '</div>';
+      body.innerHTML = h;
+      body.querySelectorAll('tr').forEach(function (tr, i) {
+        var v = views[i];
+        if (!v) return;
+        tr.querySelector('[data-op="def"]').onclick = function () {
+          QMS.api.post('/api/view/default?m=' + curM, { id: v.id }).then(function (j) {
+            QMS.toast(j.msg, 'ok'); renderViews();
+          }).catch(QMS.err);
+        };
+        tr.querySelector('[data-op="copy"]').onclick = function () {
+          QMS.api.post('/api/view/copy?m=' + curM, { id: v.id }).then(function (j) {
+            QMS.toast(j.msg, 'ok'); renderViews();
+          }).catch(QMS.err);
+        };
+        tr.querySelector('[data-op="del"]').onclick = function () {
+          QMS.confirm('确定删除视图「' + v.name + '」吗？', '确认删除').then(function (ok) {
+            if (!ok) return;
+            QMS.api.post('/api/view/delete', { id: v.id }).then(function (j) {
+              QMS.toast(j.msg, 'ok'); renderViews();
+            }).catch(QMS.err);
+          });
+        };
+      });
+      setActions('');
+    }).catch(QMS.err);
+  }
+
+  /* ================= 看板配置 ================= */
+  function renderDash() {
+    var body = document.getElementById('cfg-main');
+    body.innerHTML = '<div class="empty" style="padding:26px"><p>加载中…</p></div>';
+    Promise.all([
+      QMS.api.get('/api/metrics'),
+      QMS.api.get('/api/dash_cfg', { scope: curM })
+    ]).then(function (r) {
+      REG = r[0];
+      var layout = r[1] || null;
+      var layoutKey = 'dash_' + curM;
+      var comps = layout ? layout.map(function (c) { return Object.assign({}, c); }) : [];
+
+      function metricOf(type) {
+        for (var i = 0; i < REG.length; i++) if (REG[i].type === type) return REG[i].key;
+        return '';
+      }
+      function draw() {
+        var types = [['kpi', 'KPI 卡'], ['line', '折线图'], ['bar', '柱状图'],
+          ['pie', '饼图'], ['table', '明细表'], ['progress', '进度条']];
+        var h = '<div class="dash-cfg-layout"><div class="card palette"><div class="card-h">' +
+          '<div class="t">组件库</div><div class="sub">点击添加到画布</div></div>';
+        types.forEach(function (t) {
+          h += '<button class="btn pal-btn" data-add="' + t[0] + '">' + t[1] + '</button>';
+        });
+        h += '<div style="margin-top:10px;color:#9CA3AF;font-size:12px">指标共 ' + REG.length +
+          ' 个，均由后端注册表（metrics.REGISTRY）提供</div></div>';
+        h += '<div class="card canvas"><div class="card-h"><div class="t">画布（三列栅格）</div>' +
+          '<div class="sub">宽度 1/2/3 列；上下移排序；无配置时看板用默认版式</div></div><div class="comp-canvas" id="comp-canvas">';
+        if (!comps.length) {
+          h += '<div class="empty" style="grid-column:1/-1;padding:30px"><p>暂无组件，点击左侧组件库添加；保存空配置 = 恢复默认版式</p></div>';
+        }
+        comps.forEach(function (c, i) {
+          var opts = REG.filter(function (x) { return x.type === c.type; });
+          h += '<div class="comp-card w' + c.w + '" data-i="' + i + '">' +
+            '<div class="cc-h"><input type="text" class="cc-title" value="' + QMS.esc(c.title) + '" maxlength="30" placeholder="组件标题">' +
+            '<button class="btn sm" data-up ' + (i === 0 ? 'disabled' : '') + '>↑</button>' +
+            '<button class="btn sm" data-down ' + (i === comps.length - 1 ? 'disabled' : '') + '>↓</button>' +
+            '<button class="btn sm danger" data-del>✕</button></div>' +
+            '<select class="cc-metric">';
+          opts.forEach(function (o) {
+            h += '<option value="' + o.key + '"' + (o.key === c.metric ? ' selected' : '') + '>' +
+              QMS.esc(o.label) + '</option>';
+          });
+          h += '</select>' +
+            '<div class="cc-foot"><span>宽度</span><select class="cc-w">' +
+            [1, 2, 3].map(function (w) {
+              return '<option value="' + w + '"' + (w === c.w ? ' selected' : '') + '>' + w + ' 列</option>';
+            }).join('') + '</select>' +
+            '<span style="color:#9CA3AF">' + c.type + '</span></div></div>';
+        });
+        h += '</div></div></div>';
+        body.innerHTML = h;
+        body.querySelectorAll('[data-add]').forEach(function (b) {
+          b.onclick = function () {
+            if (comps.length >= 24) { QMS.toast('最多 24 个组件', 'err'); return; }
+            comps.push({ type: b.dataset.add, metric: metricOf(b.dataset.add), w: 1, title: '' });
+            draw();
+          };
+        });
+        body.querySelectorAll('.comp-card').forEach(function (card) {
+          var i = parseInt(card.dataset.i, 10);
+          card.querySelector('[data-up]').onclick = function () {
+            if (i > 0) { var t = comps[i - 1]; comps[i - 1] = comps[i]; comps[i] = t; draw(); }
+          };
+          card.querySelector('[data-down]').onclick = function () {
+            if (i < comps.length - 1) { var t = comps[i + 1]; comps[i + 1] = comps[i]; comps[i] = t; draw(); }
+          };
+          card.querySelector('[data-del]').onclick = function () { comps.splice(i, 1); draw(); };
+          card.querySelector('.cc-title').oninput = function () { comps[i].title = this.value; };
+          card.querySelector('.cc-metric').onchange = function () { comps[i].metric = this.value; };
+          card.querySelector('.cc-w').onchange = function () { comps[i].w = parseInt(this.value, 10); draw(); };
+        });
+      }
+      draw();
+      setActions('<button class="btn primary" id="cfg-save">保存配置</button>' +
+        '<a class="btn" href="/dashboard?m=' + curM + '" target="_blank">查看看板 ↗</a>');
+      document.getElementById('cfg-save').onclick = function () {
+        QMS.api.post('/api/dash/save', { scope: curM, layout: comps }).then(function (j) {
+          QMS.toast(j.msg || '看板配置已保存', 'ok');
+        }).catch(QMS.err);
+      };
+    }).catch(QMS.err);
+  }
+
+  /* ================= 打印模板 ================= */
+  function renderPrint() {
+    var body = document.getElementById('cfg-main');
+    body.innerHTML = '<div class="empty" style="padding:26px"><p>加载中…</p></div>';
+    Promise.all([
+      QMS.api.get('/api/meta', { m: curM }),
+      QMS.api.get('/api/print_cfg', { m: curM })
+    ]).then(function (r) {
+      meta = r[0];
+      var tpl = r[1] || { title: meta.label, fields: meta.fields.map(function (f) { return f.n; }),
+        item_cols: ((meta.children && meta.children.fields) || []).map(function (f) { return f.n; }),
+        sign_roles: ['inspector', 'approver', 'date'], footer: '本单据由质量管理工作台生成' };
+      var state = {
+        title: tpl.title, fields: (tpl.fields || []).slice(),
+        item_cols: (tpl.item_cols || []).slice(),
+        sign_roles: (tpl.sign_roles || []).slice(),
+        footer: tpl.footer || ''
+      };
+      var ROLES = [['inspector', '检验员/责任人'], ['approver', '主管审批'], ['date', '日期'], ['sign', '手写签名']];
+      var fByName = {};
+      meta.fields.forEach(function (f) { fByName[f.n] = f; });
+
+      function ckList(items, key) {
+        return items.map(function (f) {
+          var on = state[key].indexOf(f.n) >= 0;
+          return '<label class="ckl"><input type="checkbox" data-k="' + key + '" data-f="' + f.n + '"' +
+            (on ? ' checked' : '') + '> ' + QMS.esc(f.l || f.n) + '</label>';
+        }).join('');
+      }
+      function draw() {
+        var childFields = (meta.children && meta.children.fields) || [];
+        var h = '<div class="print-cfg-layout"><div class="card"><div class="card-h">' +
+          '<div class="t">模板配置</div><div class="sub">勾选后右侧实时预览</div></div>' +
+          '<div class="dsec"><div class="ds-t">标题</div>' +
+          '<input type="text" id="tpl-title" value="' + QMS.esc(state.title) + '" maxlength="40"></div>' +
+          '<div class="dsec"><div class="ds-t">单据字段（表头信息）</div>' +
+          '<div class="ck-grid">' + ckList(meta.fields, 'fields') + '</div></div>';
+        if (childFields.length) {
+          h += '<div class="dsec"><div class="ds-t">明细列（' + QMS.esc((meta.children && meta.children.label) || '明细') + '）</div>' +
+            '<div class="ck-grid">' + ckList(childFields, 'item_cols') + '</div></div>';
+        }
+        h += '<div class="dsec"><div class="ds-t">签核栏角色</div>' +
+          '<div class="ck-grid">' + ROLES.map(function (r0) {
+            return '<label class="ckl"><input type="checkbox" data-role="' + r0[0] + '"' +
+              (state.sign_roles.indexOf(r0[0]) >= 0 ? ' checked' : '') + '> ' + r0[1] + '</label>';
+          }).join('') + '</div></div>' +
+          '<div class="dsec"><div class="ds-t">页脚</div>' +
+          '<input type="text" id="tpl-footer" value="' + QMS.esc(state.footer) + '" maxlength="120"></div>' +
+          '</div>';
+        h += '<div class="card pv-card"><div class="card-h"><div class="t">A4 实时预览</div>' +
+          '<div class="sub">210 × 297mm 等比缩放；示例数据</div></div>' +
+          '<div class="a4-wrap"><div class="a4" id="a4"></div></div>' +
+          '<div style="margin-top:10px;text-align:right">' +
+          '<a class="btn sm" href="/print?m=' + curM + '" target="_blank">打开真实打印预览 ↗</a></div></div></div>';
+        body.innerHTML = h;
+        document.getElementById('tpl-title').oninput = function () { state.title = this.value; drawPreview(); };
+        document.getElementById('tpl-footer').oninput = function () { state.footer = this.value; drawPreview(); };
+        body.querySelectorAll('input[data-k]').forEach(function (ck) {
+          ck.onchange = function () {
+            var arr = state[ck.dataset.k];
+            var i = arr.indexOf(ck.dataset.f);
+            if (ck.checked && i < 0) arr.push(ck.dataset.f);
+            if (!ck.checked && i >= 0) arr.splice(i, 1);
+            drawPreview();
+          };
+        });
+        body.querySelectorAll('input[data-role]').forEach(function (ck) {
+          ck.onchange = function () {
+            var i = state.sign_roles.indexOf(ck.dataset.role);
+            if (ck.checked && i < 0) state.sign_roles.push(ck.dataset.role);
+            if (!ck.checked && i >= 0) state.sign_roles.splice(i, 1);
+            drawPreview();
+          };
+        });
+        drawPreview();
+      }
+      function drawPreview() {
+        var a4 = document.getElementById('a4');
+        if (!a4) return;
+        var h = '<div class="a4-title">' + QMS.esc(state.title || meta.label) + '</div>' +
+          '<div class="a4-sub">编号：' + (meta.prefix || '') + 'XX0001　|　示例制造有限公司</div>';
+        h += '<table class="a4-grid"><tbody>';
+        var fs = state.fields.filter(function (n) { return fByName[n]; });
+        for (var i = 0; i < fs.length; i += 2) {
+          h += '<tr><th>' + QMS.esc(fByName[fs[i]].l) + '</th><td>示例值</td>' +
+            (fs[i + 1] ? '<th>' + QMS.esc(fByName[fs[i + 1]].l) + '</th><td>示例值</td>' : '<th></th><td></td>') + '</tr>';
+        }
+        h += '</tbody></table>';
+        if (state.item_cols.length) {
+          var cf = ((meta.children && meta.children.fields) || []).filter(function (f) {
+            return state.item_cols.indexOf(f.n) >= 0;
+          });
+          h += '<table class="a4-grid"><thead><tr>' +
+            cf.map(function (f) { return '<th>' + QMS.esc(f.l) + '</th>'; }).join('') + '</tr></thead>' +
+            '<tbody><tr>' + cf.map(function () { return '<td style="height:22px">—</td>'; }).join('') +
+            '</tr><tr>' + cf.map(function () { return '<td style="height:22px">—</td>'; }).join('') + '</tr></tbody></table>';
+        }
+        var roles = { inspector: '检验员：____', approver: '主管审批：____', date: '日期：____', sign: '签名：[ ]' };
+        h += '<div class="a4-sign">' + state.sign_roles.map(function (r0) { return roles[r0] || ''; }).join('　　') + '</div>';
+        h += '<div class="a4-footer">' + QMS.esc(state.footer) + '</div>';
+        a4.innerHTML = h;
+      }
+      draw();
+      setActions('<button class="btn primary" id="cfg-save">保存模板</button>' +
+        '<button class="btn" id="cfg-reset">恢复默认版式</button>');
+      document.getElementById('cfg-save').onclick = function () {
+        QMS.api.post('/api/print/save?m=' + curM, { blocks: state }).then(function (j) {
+          QMS.toast(j.msg || '打印模板已保存', 'ok');
+        }).catch(QMS.err);
+      };
+      document.getElementById('cfg-reset').onclick = function () {
+        QMS.api.post('/api/print/save?m=' + curM, { blocks: {} }).then(function () {
+          QMS.toast('已恢复默认版式', 'ok');
+          renderPrint();
+        }).catch(QMS.err);
+      };
+    }).catch(QMS.err);
+  }
+})();
+</script>
+</body>
+</html>

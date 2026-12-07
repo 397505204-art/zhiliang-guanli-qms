@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>表单 · 质量管理 QMS</title>
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/assets/ui.css">
+<link rel="stylesheet" href="/assets/theme.css">
+</head>
+<body>
+<script src="/assets/app.js"></script>
+<script src="/assets/ui.js"></script>
+<script>
+(function () {
+  var M = QMS.q('m') || 'iqc';
+  var ID = QMS.q('id');
+  var meta = null, form = null, rowData = null;
+  var root = null;
+  var formData = null;          // 增补 B3：业务类型显隐需要读写同一份 data
+  var BIZ_HIDE = {};
+  var ALWAYS_HIDE = [];         // 模块固定隐藏字段（如 iqc 只留物料编码+名称）
+
+  var FLOW = {
+    inspect: ['草稿', '已通过', '已关闭'],
+    ncr: ['草稿', '处理中', '已关闭'],
+    feedback: ['草稿', '已转改善', '已关闭'],
+    improve: ['草稿', '待审批', '整改中', '待验证', '已关闭'],
+    fmea: ['草稿', '已关闭']
+  };
+
+  QMS.page('表单', '正在加载…').then(function (c) {
+    root = c;
+    return Promise.all([
+      QMS.api.get('/api/meta', { m: M }),
+      ID ? QMS.api.get('/api/row', { m: M, id: ID }) : Promise.resolve(null),
+      QMS.api.get('/api/form_cfg', { m: M }).catch(function () { return {}; })
+    ]);
+  }).then(function (r) {
+    meta = r[0]; rowData = r[1];
+    applyFormCfg(meta, r[2] || {});
+    document.title = meta.label + ' · 质量管理 QMS';
+    var crumb = document.querySelector('.crumb');
+    if (crumb) crumb.innerHTML = '<a href="/list?m=' + M + '">' + QMS.esc(meta.label) + '</a> / <b>' +
+      (rowData ? QMS.esc(rowData.code) : '新增') + '</b>';
+    build();
+  }).catch(function (e) {
+    if (root) root.innerHTML = '<div class="card"><div class="empty"><p>' + QMS.esc(e.message) + '</p>' +
+      '<button class="btn primary" onclick="location.href=\'/list?m=' + M + '\'">返回列表</button></div></div>';
+  });
+
+  function today() {
+    var d = new Date();
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+
+  /* P4 表单配置合并：配置 > 默认（显隐 / 必填 / 顺序 / 分组名） */
+  function applyFormCfg(meta, cfg) {
+    if (!cfg || !Object.keys(cfg).length) return;
+    var fields = meta.fields || [];
+    fields.forEach(function (f) {
+      var c = cfg[f.n];
+      if (!c) return;
+      if (c.required !== undefined && c.required !== null) f.r = !!c.required;
+      if (c.grp) f.g = c.grp;
+      f._seq = (c.seq === undefined || c.seq === null) ? fields.indexOf(f) : c.seq;
+      f._hide = (c.visible === 0 || c.visible === '0') ? true : false;
+      f._cfgHide = f._hide;
+    });
+    fields.sort(function (a, b) { return (a._seq || 0) - (b._seq || 0); });
+    meta.fields = fields.filter(function (f) { return !f._hide; });
+  }
+
+  /* 增补 B3：业务类型驱动字段显隐；隐藏字段立即清空，避免库里留脏值 */
+  function applyBizHide() {
+    if (!meta || !formData) return;
+    var bt = (formData.biz_type || '');
+    var bizHide = BIZ_HIDE[bt] || [];
+    var hide = ALWAYS_HIDE.concat(bizHide);
+    ALWAYS_HIDE.forEach(function (n) {
+      var it0 = root.querySelector('.fitem[data-n="' + n + '"]');
+      if (it0) it0.style.display = 'none';
+    });
+    meta.fields.forEach(function (f) {
+      var it = root.querySelector('.fitem[data-n="' + f.n + '"]');
+      if (!it) return;
+      var isBiz = bizHide.indexOf(f.n) >= 0;
+      var h = (f._cfgHide === true) || (hide.indexOf(f.n) >= 0);
+      it.style.display = h ? 'none' : '';
+      if (isBiz) {
+        // 只有「业务类型」导致的隐藏才清空；固定隐藏字段保留联动写入的值
+        formData[f.n] = '';
+        var el = it.querySelector('[data-n="' + f.n + '"]');
+        if (el) el.value = '';
+      }
+    });
+  }
+
+  function nowStr() {
+    var d = new Date();
+    return today() + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) + ':00';
+  }
+
+  function build() {
+    var data = rowData || {};
+    if (!rowData) {
+      meta.fields.forEach(function (f) {
+        if (f.n === 'apply_date' || f.n === 'inspect_date') data[f.n] = today();
+        if (f.n === 'found_time' || f.n === 'complaint_time') data[f.n] = nowStr();
+        if (f.n === 'inspect_method') data[f.n] = '全检';
+        if (f.n === 'biz_type' && f.o && f.o.length) data[f.n] = f.o[0];
+        if (f.n === 'severity') data[f.n] = '一般';
+        if (f.n === 'is_valid') data[f.n] = '待确认';
+        if (f.n === 'need_mrp') data[f.n] = '否';
+      });
+    }
+    var status = rowData ? rowData.status : '草稿';
+    formData = data;
+    BIZ_HIDE = meta.biz_hide || {};
+    ALWAYS_HIDE = meta.always_hide || [];
+
+    var h = '<div class="page-title">' + QMS.esc(meta.label) +
+      '<span class="sub">' + (rowData ? QMS.esc(rowData.code || '') : '新建单据，保存后自动生成编号') + '</span></div>';
+    h += '<div class="card"><div class="flow" id="flow"></div><div id="form-host"></div></div>';
+    h += '<div class="card" style="padding:0" id="act-host"></div>';
+    root.innerHTML = h;
+
+    form = QMS.buildForm(meta, data, { m: M, id: ID });
+    var host = document.getElementById('form-host');
+    host.appendChild(form.el);
+    if (form.child) host.appendChild(form.child.el);
+    if (form.summary) host.appendChild(form.summary);
+
+    /* 增补 B3：切业务类型即显隐 + 清空；初始化先跑一次
+       注意：.fitem 与控件都带 data-n，必须限定 select，否则拿到的是包裹层 */
+    var btEl = form.el.querySelector('select[data-n="biz_type"]');
+    if (btEl) btEl.addEventListener('change', function () {
+      data.biz_type = btEl.value;
+      applyBizHide();
+    });
+    applyBizHide();
+
+    /* 整块隐藏（如反馈单的责任与期限/确认）：用 CSS 隐藏，字段照旧提交，流转不断 */
+    (meta.hide_groups || []).forEach(function (gn) {
+      var boxes = form.el.querySelectorAll('.form-group');
+      Array.prototype.forEach.call(boxes, function (b) {
+        var t = b.querySelector('.gt');
+        if (t && t.textContent.trim() === gn) b.style.display = 'none';
+      });
+    });
+
+    /* 不良处理单：选关联检验单号后自动带出基本信息 */
+    if (meta.kind === 'ncr' && form.el) {
+      var ic = form.el.querySelector('select[data-n="inspect_code"]');
+      if (ic) ic.addEventListener('change', function () { autoFillFromInspect(ic.value); });
+    }
+
+    renderFlow(status);
+    renderActions(status);
+  }
+
+  function autoFillFromInspect(code) {
+    if (!code || !meta.inspect_module) return;
+    QMS.api.get('/api/inspect_fill', { m: meta.inspect_module, code: code }).then(function (f) {
+      if (!f) return;
+      var keys = ['material_code', 'material_name', 'spec', 'batch_no', 'supplier',
+        'defect_qty', 'workshop', 'process_name'];
+      keys.forEach(function (k) {
+        if (f[k] === undefined || f[k] === null) return;
+        var el = form.el.querySelector('.fitem[data-n="' + k + '"] [data-n="' + k + '"]');
+        if (el && !el.readOnly) { el.value = f[k]; formData[k] = el.value; }
+      });
+      var dq = form.el.querySelector('.fitem[data-n="defect_qty"] [data-n="defect_qty"]');
+      if (dq && !(parseFloat(f.defect_qty) > 0) && !dq.value) {
+        dq.value = '1'; formData.defect_qty = '1';
+      }
+      QMS.toast('已从检验单带出信息，可再修改');
+    }).catch(function () { });
+  }
+
+  function renderFlow(st) {
+    var box = document.getElementById('flow');
+    if (meta.kind === 'd8') {
+      var seq = meta.status_list;
+      var i = seq.indexOf(st);
+      box.innerHTML = seq.map(function (s, k) {
+        var cls = k < i ? 'done' : (k === i ? 'cur' : '');
+        return '<span class="step ' + cls + '">' + QMS.esc(s) + '</span>' +
+          (k < seq.length - 1 ? '<span class="arw">›</span>' : '');
+      }).join('');
+      return;
+    }
+    var flow = FLOW[meta.kind];
+    if (!flow) { box.innerHTML = ''; return; }
+    var idx = flow.indexOf(st);
+    if (st === '已驳回') { box.innerHTML = '<span class="step bad">已驳回</span><span class="arw">›</span><span class="step">可重新提交</span>'; return; }
+    if (st === '不属实') { box.innerHTML = '<span class="step bad">不属实</span><span class="arw">›</span><span class="step">已关闭</span>'; return; }
+    box.innerHTML = flow.map(function (s, k) {
+      var cls = (idx >= 0 && k < idx) ? 'done' : (k === idx ? 'cur' : '');
+      return '<span class="step ' + cls + '">' + QMS.esc(s) + '</span>' +
+        (k < flow.length - 1 ? '<span class="arw">›</span>' : '');
+    }).join('');
+  }
+
+  function renderActions(st) {
+    var box = document.getElementById('act-host');
+    var acts = [];
+    var map = meta.actions_map || {};
+    acts = (map[st] || []).slice();
+    /* 单人版简化：反馈草稿一步到位（提交 + 判定），不再「提交→再确认」两道 */
+    if (meta.kind === 'feedback' && st === '草稿') {
+      acts = [['combo_true', '确认属实并转改善'], ['combo_false', '确认不属实'], ['delete', '删除']];
+    }
+
+    var h = '<div class="form-actions">';
+    h += '<button class="btn primary" id="btn-save">保存</button>';
+    acts.forEach(function (a) {
+      if (a[0] === 'delete') return;
+      var cls = a[0] === 'reject' || a[0] === 'verify_no' || a[0] === 'confirm_false' || a[0] === 'combo_false' ? 'danger' :
+        (a[0] === 'submit' || a[0] === 'approve' || a[0] === 'confirm_true' || a[0] === 'd8_advance' || a[0] === 'combo_true' ? 'success' : '');
+      h += '<button class="btn ' + cls + '" data-act="' + a[0] + '">' + QMS.esc(a[1]) + '</button>';
+    });
+    if (meta.kind === 'd8' && rowData && !rowData.d7_fmea_code && ['验证(D6)', '标准化(D7)', '结案(D8)'].indexOf(st) >= 0) {
+      h += '<button class="btn" id="btn-fmea">生成FMEA记录</button>';
+    }
+    h += '<span class="spacer"></span>';
+    if (rowData) {
+      h += '<a class="btn" href="/print?m=' + M + '&id=' + ID + '" target="_blank">打印</a>';
+      if (acts.some(function (a) { return a[0] === 'delete'; })) {
+        h += '<button class="btn danger" id="btn-del">删除</button>';
+      }
+    }
+    h += '<a class="btn ghost" href="/list?m=' + M + '">返回列表</a>';
+    h += '</div>';
+    box.innerHTML = h;
+
+    document.getElementById('btn-save').onclick = function () { save(false); };
+    box.querySelectorAll('[data-act]').forEach(function (b) {
+      b.onclick = function () { doAction(b.dataset.act); };
+    });
+    var del = document.getElementById('btn-del');
+    if (del) del.onclick = function () {
+      QMS.confirm('确定删除该单据吗？删除后可在操作日志中追溯。', '确认删除').then(function (ok) {
+        if (!ok) return;
+        QMS.api.post('/api/delete?m=' + M, { id: ID }).then(function (j) {
+          QMS.toast(j.msg || '已删除');
+          setTimeout(function () { location.href = '/list?m=' + M; }, 600);
+        }).catch(QMS.err);
+      });
+    };
+    var fb = document.getElementById('btn-fmea');
+    if (fb) fb.onclick = function () {
+      QMS.api.post('/api/d8_fmea?m=d8', { id: ID }).then(function (j) {
+        QMS.toast(j.msg);
+        setTimeout(function () { location.reload(); }, 800);
+      }).catch(QMS.err);
+    };
+  }
+
+  function save(thenAction) {
+    var data = form.getData();
+    if (ID) data.id = ID;
+    return QMS.api.post('/api/save?m=' + M, data).then(function (j) {
+      var newId = j.data.id;
+      QMS.toast('保存成功');
+      if (!ID) {
+        location.replace('/form?m=' + M + '&id=' + newId + (thenAction ? '' : ''));
+        return newId;
+      }
+      return newId;
+    });
+  }
+
+  function doAction(act) {
+    /* 单人版合并动作：保存 → 提交 → 判定，一次点击完成，不再弹第二个确认框 */
+    if (act === 'combo_true' || act === 'combo_false') {
+      var confirmAct = act === 'combo_true' ? 'confirm_true' : 'confirm_false';
+      var opinion = act === 'combo_true' ? '提交即确认属实' : '提交人判定不属实';
+      var d0 = form.getData();
+      var pid = ID;
+      /* 新建单据时先落库拿 id，再提交、再判定，全程一次点击 */
+      var step = pid
+        ? QMS.api.post('/api/save?m=' + M, Object.assign({}, d0, { id: pid })).then(function () { return pid; })
+        : QMS.api.post('/api/save?m=' + M, d0).then(function (j) { return j.data.id; });
+      step.then(function (id) {
+        pid = id;
+        return QMS.api.post('/api/action?m=' + M, { id: id, action: 'submit' });
+      }).then(function () {
+        return QMS.api.post('/api/action?m=' + M,
+          { id: pid, action: confirmAct, confirm_opinion: opinion });
+      }).then(function (j) {
+        QMS.toast(j.msg || '已完成');
+        setTimeout(function () { location.href = '/form?m=' + M + '&id=' + pid; }, 700);
+      }).catch(QMS.err);
+      return;
+    }
+    var needRemark = {
+      reject: { title: '驳回意见', fields: [{ n: 'approve_opinion', l: '驳回原因', t: 'textarea', r: 1 }] },
+      approve: { title: '审批通过', fields: [{ n: 'approve_opinion', l: '审批意见', t: 'textarea' }] },
+      confirm_true: { title: '确认属实', fields: [{ n: 'confirm_opinion', l: '确认意见', t: 'textarea' }] },
+      confirm_false: { title: '确认不属实', fields: [{ n: 'confirm_opinion', l: '不属实原因', t: 'textarea', r: 1 }] },
+      verify_ok: { title: '验证有效', fields: [{ n: 'verify_opinion', l: '验证意见', t: 'textarea', r: 1 }] },
+      verify_no: { title: '验证无效', fields: [{ n: 'verify_opinion', l: '退回原因', t: 'textarea', r: 1 }] },
+      mrp_done: { title: 'MRP 评审完成', fields: [{ n: 'mrp_opinion', l: '评审意见', t: 'textarea', r: 1 }] }
+    };
+    var pre = needRemark[act];
+    var go = function (payload) {
+      payload = payload || {};
+      payload.id = ID;
+      payload.action = act;
+      // 先保存当前编辑内容
+      var data = form.getData();
+      QMS.api.post('/api/save?m=' + M, Object.assign({}, data, { id: ID }))
+        .then(function () {
+          return QMS.api.post('/api/action?m=' + M, payload);
+        }).then(function (j) {
+          QMS.toast(j.msg || '操作成功');
+          setTimeout(function () { location.reload(); }, 700);
+        }).catch(QMS.err);
+    };
+    if (!ID) {
+      QMS.toast('请先保存单据后再执行该操作', 'err');
+      return;
+    }
+    if (pre) {
+      QMS.promptForm(pre.title, pre.fields).then(function (v) {
+        if (!v) return;
+        go(v);
+      });
+    } else {
+      QMS.confirm('确定执行该操作吗？', '确定').then(function (ok) { if (ok) go({}); });
+    }
+  }
+  window._qmsSaveDraft = function () {
+    var b = document.getElementById('btn-save');
+    if (b) b.click();
+  };
+  window._qmsPrint = function () {
+    var id = QMS.q('id');
+    if (id) window.open('/print?m=' + encodeURIComponent(QMS.q('m') || 'iqc') + '&id=' + encodeURIComponent(id));
+  };
+})();
+</script>
+</body>
+</html>

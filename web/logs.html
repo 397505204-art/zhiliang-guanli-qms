@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>操作记录 · 质量管理 QMS</title>
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/assets/ui.css">
+<link rel="stylesheet" href="/assets/theme.css">
+</head>
+<body>
+<script src="/assets/app.js"></script>
+<script src="/assets/ui.js"></script>
+<script>
+(function () {
+  'use strict';
+  var M = QMS.q('m') || '';
+  var RID = QMS.q('id') || '';
+  var OP_CN = { create: '新建', update: '编辑', approve: '审批', delete: '删除' };
+  var OPINION_KEYS = ['approve_opinion', 'mrp_opinion', 'verify_opinion', 'confirm_opinion',
+    'result_note', 'd8_close_opinion'];
+  var rows = [];
+
+  QMS.page('操作记录', '<b>操作记录</b>' + (M ? ' · ' + QMS.esc(M) : '')).then(function (c) {
+    document.title = '操作记录 · 质量管理 QMS';
+    return load();
+  }).catch(QMS.err);
+
+  function load() {
+    var root = document.getElementById('content');
+    root.innerHTML = '<div class="skl"><div></div><div></div><div></div></div>';
+    var p = {};
+    if (M) p.m = M;
+    if (RID) p.id = RID;
+    QMS.api.get('/api/oplog', p).then(function (d) {
+      rows = d;
+      render();
+    }).catch(function (e) {
+      root.innerHTML = '<div class="card"><div class="empty"><p>' + QMS.esc(e.message) + '</p></div></div>';
+    });
+  }
+
+  function render() {
+    var root = document.getElementById('content');
+    var noteOf = function (r) {
+      try {
+        var a = JSON.parse(r.after_json || '{}');
+        for (var i = 0; i < OPINION_KEYS.length; i++) {
+          if (a[OPINION_KEYS[i]]) return String(a[OPINION_KEYS[i]]).slice(0, 160);
+        }
+      } catch (e) { }
+      return '';
+    };
+    var h = '<div class="page-title">操作记录<span class="sub">' +
+      (M ? '按单据过滤：' + QMS.esc(M) + (RID ? ' #' + QMS.esc(RID) : '') : '最近 500 条') + '</span></div>';
+    h += '<div class="card"><div class="tline" id="tl">';
+    if (rows.length) {
+      rows.forEach(function (r, i) {
+        h += '<div class="tl-i' + (i === 0 ? ' first' : '') + '"><span class="at">' +
+          QMS.esc((r.created_at || '').slice(5, 16)) + '</span>' +
+          '<div class="bd"><span class="act">' + QMS.esc(OP_CN[r.action] || r.action) + '</span>' +
+          '<span class="who">' + QMS.esc(r.operator || '') + '</span>' +
+          '<span style="color:#9CA3AF;font-size:11px;margin-left:6px">' + QMS.esc(r.table_name) +
+          ' #' + QMS.esc(r.row_id) + '</span>' +
+          (noteOf(r) ? '<div class="note">' + QMS.esc(noteOf(r)) + '</div>' : '') + '</div></div>';
+      });
+    } else {
+      h += '<div class="att-none">暂无操作记录</div>';
+    }
+    h += '</div></div>';
+    root.innerHTML = h;
+  }
+})();
+</script>
+</body>
+</html>

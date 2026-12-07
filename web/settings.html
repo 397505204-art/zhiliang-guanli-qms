@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>设置 · 质量管理 QMS</title>
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/assets/ui.css">
+<link rel="stylesheet" href="/assets/theme.css">
+</head>
+<body>
+<script src="/assets/app.js"></script>
+<script src="/assets/ui.js"></script>
+<script>
+(function () {
+  var root = null, settings = {};
+
+  QMS.page('设置', '设置 / 应用说明').then(function (c) {
+    root = c;
+    return QMS.api.get('/api/settings');
+  }).then(function (s) {
+    settings = s;
+    render();
+    return QMS.api.get('/api/stats');
+  }).then(renderStats).catch(function (e) {
+    if (root) root.innerHTML = '<div class="card"><div class="empty"><p>' + QMS.esc(e.message) + '</p></div></div>';
+  });
+
+  var ROWS = [
+    ['company_name', '公司名称', 'text'],
+    ['auto_link', '检验不合格自动生成不良处理单', 'switch'],
+    ['d3_hours', '8D D3 临时对策时限（小时）', 'number'],
+    ['d4_hours', '8D D4 根因分析时限（小时）', 'number'],
+    ['d5_days', '8D D5 永久对策时限（天）', 'number'],
+    ['d8_days', '8D D8 结案时限（天）', 'number'],
+    ['list_page_size', '列表每页条数', 'number'],
+    ['backup_keep', '备份保留份数', 'number']
+  ];
+
+  function render() {
+    var h = '<div class="page-title">设置<span class="sub">所有配置保存在本机 data/qms.db</span></div>';
+    h += '<div class="two"><div>';
+    h += '<div class="card"><div class="card-h"><div class="t">基本设置</div></div><div id="setbox">';
+    ROWS.forEach(function (r) {
+      var v = settings[r[0]] === undefined ? '' : settings[r[0]];
+      h += '<div class="set-row"><div class="k">' + r[1] + '</div><div class="v">';
+      if (r[2] === 'switch') {
+        h += '<select data-k="' + r[0] + '"><option value="1"' + (v === '1' ? ' selected' : '') + '>开启</option>' +
+          '<option value="0"' + (v !== '1' ? ' selected' : '') + '>关闭</option></select>';
+      } else {
+        h += '<input type="' + (r[2] === 'number' ? 'number' : 'text') + '" data-k="' + r[0] + '" value="' + QMS.esc(v) + '">';
+      }
+      h += '</div></div>';
+    });
+    h += '</div><div style="margin-top:12px"><button class="btn primary" id="btn-save">保存设置</button></div></div>';
+
+    h += '<div class="card"><div class="card-h"><div class="t">编号规则</div>' +
+      '<div class="sub">前缀 + YYMMDD + 3 位当日流水，保存时自动生成，不可修改</div></div>' +
+      '<table class="grid"><thead><tr><th>单据</th><th>前缀</th><th>示例</th></tr></thead><tbody>' +
+      [['来料检验单', 'IQC'], ['首件检验单', 'FAI'], ['产品检验单', 'FQC'], ['发/退货检验单', 'OQC'],
+        ['库存检验单', 'STK'], ['来料不良处理单', 'NCR-I'], ['首件不良处理单', 'NCR-P'],
+        ['产品不良处理单', 'NCR-F'], ['发/退货不良处理单', 'NCR-O'], ['库存不良处理单', 'NCR-S'],
+        ['质量问题反馈', 'QR'], ['质量问题改善', 'QI'], ['8D客诉', '8D'], ['FMEA', 'FMEA']]
+        .map(function (x) {
+          return '<tr><td>' + x[0] + '</td><td>' + x[1] + '</td><td>' + x[1] + '261125001</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    h += '</div><div>';
+
+    h += '<div class="card"><div class="card-h"><div class="t">备份与恢复</div>' +
+      '<div class="sub">备份文件在 backup 目录</div></div>' +
+      '<div style="display:flex;gap:8px;margin-bottom:12px">' +
+      '<button class="btn primary" id="btn-backup">立即备份</button>' +
+      '<button class="btn" id="btn-open-backup">刷新备份列表</button></div>' +
+      '<div id="backups"></div></div>';
+
+    h += '<div class="card"><div class="card-h"><div class="t">演示数据</div>' +
+      '<div class="sub">仅用于演示，正式使用前请清空</div></div>' +
+      '<p style="color:#6B7280;line-height:1.8;margin:0 0 12px">' +
+      '一键灌入基础数据与各模块演示单据（含合格/不合格检验单、不良处理单、质量问题反馈、改善、8D、FMEA）。<br>' +
+      '清空只会删除业务数据，15 张基础数据表保留。</p>' +
+      '<div style="display:flex;gap:8px"><button class="btn" id="btn-seed">灌入演示数据</button>' +
+      '<button class="btn danger" id="btn-clear">清空业务数据</button></div></div>';
+
+    h += '<div class="card" id="stats"><div class="card-h"><div class="t">数据概况</div></div>' +
+      '<div class="empty"><p>统计中…</p></div></div>';
+
+    h += '<div class="card"><div class="card-h"><div class="t">可配置层（P4）</div>' +
+      '<div class="sub">视图 / 表单 / 看板 / 打印模板，界面化配置，无需改代码</div></div>' +
+      '<div class="quick" style="grid-template-columns:repeat(4,1fr)">' +
+      '<a class="qbtn" href="/settings/form"><span class="ico">单</span>表单配置</a>' +
+      '<a class="qbtn" href="/settings/views"><span class="ico">视</span>视图管理</a>' +
+      '<a class="qbtn" href="/settings/dash"><span class="ico">板</span>看板配置</a>' +
+      '<a class="qbtn" href="/settings/print"><span class="ico">印</span>打印模板</a></div></div>';
+
+    h += '<div class="card" id="about"><div class="card-h"><div class="t">关于</div></div>' +
+      '<p style="line-height:2;margin:0;color:#374151">' +
+      '<b>质量管理 QMS</b> 单机绿色版 v1　·　结构对照简道云「质量管理」模板<br>' +
+      '10 个页面 / 15 张基础数据 / 13 张业务单据 / 7 个看板　·　纯本地运行，不联网、不上传任何数据<br>' +
+      '数据文件：<code>data\\qms.db</code>　附件目录：<code>data\\attachments\\</code>　日志：<code>logs\\app.log</code><br>' +
+      '备份方式：设置页一键备份，或直接复制 <code>data\\qms.db</code></p></div>';
+
+    h += '</div></div>';
+    root.innerHTML = h;
+
+    document.getElementById('btn-save').onclick = function () {
+      var data = {};
+      document.querySelectorAll('[data-k]').forEach(function (el) { data[el.dataset.k] = el.value; });
+      QMS.api.post('/api/settings', data).then(function (j) {
+        QMS.toast(j.msg || '已保存');
+        settings = Object.assign(settings, data);
+      }).catch(QMS.err);
+    };
+    document.getElementById('btn-backup').onclick = function () {
+      QMS.api.post('/api/backup', {}).then(function (j) { QMS.toast(j.msg); loadBackups(); }).catch(QMS.err);
+    };
+    document.getElementById('btn-open-backup').onclick = loadBackups;
+    document.getElementById('btn-seed').onclick = function () {
+      QMS.confirm('将灌入演示数据，若已有数据可能重复。确定继续吗？', '确定灌入').then(function (ok) {
+        if (!ok) return;
+        QMS.toast('正在生成演示数据…', 'info');
+        QMS.api.post('/api/seed', {}).then(function (j) {
+          QMS.toast(j.msg); setTimeout(function () { location.reload(); }, 1200);
+        }).catch(QMS.err);
+      });
+    };
+    document.getElementById('btn-clear').onclick = function () {
+      QMS.confirm('将<b>删除全部业务单据</b>（检验单、不良处理单、反馈、改善、8D、FMEA），基础数据保留。此操作不可撤销，建议先备份。', '确认清空')
+        .then(function (ok) {
+          if (!ok) return;
+          QMS.api.post('/api/seed_clear', {}).then(function (j) {
+            QMS.toast(j.msg); setTimeout(function () { location.reload(); }, 1000);
+          }).catch(QMS.err);
+        });
+    };
+    loadBackups();
+  }
+
+  function loadBackups() {
+    var box = document.getElementById('backups');
+    if (!box) return;
+    QMS.api.get('/api/backup_list', {}).catch(function () { return []; }).then(function (list) {
+      if (!list || !list.length) {
+        box.innerHTML = '<div class="empty" style="padding:22px"><p>暂无备份，点击「立即备份」生成</p></div>';
+        return;
+      }
+      box.innerHTML = list.map(function (b) {
+        return '<div class="set-row"><div class="k" style="width:auto;flex:1">' + QMS.esc(b.file) +
+          ' <span style="color:#9CA3AF;font-size:12px">' + b.mtime + '　' + (b.size / 1024).toFixed(1) + ' KB</span></div>' +
+          '<button class="btn sm" data-r="' + QMS.esc(b.file) + '">恢复</button></div>';
+      }).join('');
+      box.querySelectorAll('[data-r]').forEach(function (b) {
+        b.onclick = function () {
+          QMS.confirm('恢复会用备份覆盖当前数据库，当前数据将自动先备份一份。确定恢复 <b>' +
+            QMS.esc(b.dataset.r) + '</b> 吗？', '确定恢复').then(function (ok) {
+              if (!ok) return;
+              QMS.api.post('/api/restore', { file: b.dataset.r }).then(function (j) {
+                QMS.toast(j.msg); setTimeout(function () { location.reload(); }, 1200);
+              }).catch(QMS.err);
+            });
+        };
+      });
+    });
+  }
+
+  function renderStats(d) {
+    var box = document.getElementById('stats');
+    if (!box) return;
+    var h = '<div class="card-h"><div class="t">数据概况</div><div class="sub">基础数据 / 业务单据条数</div></div>';
+    h += '<div class="two" style="gap:20px"><div><div style="font-weight:700;margin-bottom:6px;color:#374151">基础数据</div>';
+    h += d.master.map(function (x) {
+      return '<div class="set-row" style="padding:6px 0"><div class="k" style="width:auto;flex:1">' + QMS.esc(x.label) +
+        '</div><span class="pill blue">' + x.count + '</span></div>';
+    }).join('');
+    h += '</div><div><div style="font-weight:700;margin-bottom:6px;color:#374151">业务单据</div>';
+    h += d.biz.map(function (x) {
+      return '<div class="set-row" style="padding:6px 0"><div class="k" style="width:auto;flex:1">' +
+        '<a href="/list?m=' + x.m + '">' + QMS.esc(x.label) + '</a></div><span class="pill blue">' + x.count + '</span></div>';
+    }).join('');
+    h += '</div></div>';
+    box.innerHTML = h;
+  }
+})();
+</script>
+</body>
+</html>

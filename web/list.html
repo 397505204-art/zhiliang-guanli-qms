@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>列表 · 质量管理 QMS</title>
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/assets/ui.css">
+<link rel="stylesheet" href="/assets/theme.css">
+</head>
+<body>
+<script src="/assets/app.js"></script>
+<script src="/assets/ui.js"></script>
+<script>
+(function () {
+  var M = QMS.q('m') || 'iqc';
+  var meta = null;
+  var state = { page: 1, size: 20, q: QMS.q('q'), status: QMS.q('status'), from: '', to: '',
+    sort: '', dir: 'desc', tab: 0, result: '',
+    conds: [], logic: 'and', group_by: '', viewId: null, freeze: false };
+  var colState = { order: [], hidden: [], widths: {}, freeze: false };
+  var views = [];
+  var sel = new Set();
+  var root = null;
+
+  var COLS = {
+    inspect: ['inspect_date', 'biz_type', 'material_name', 'supplier', 'report_qty', 'sample_qty',
+      'defect_qty', 'defect_rate', 'result', 'inspector', 'status'],
+    ncr: ['inspect_code', 'material_name', 'batch_no', 'defect_qty', 'defect_reason', 'disposal',
+      'owner', 'handle_date', 'status'],
+    feedback: ['found_time', 'source', 'problem_type', 'severity', 'material_name', 'dept',
+      'owner', 'is_valid', 'status'],
+    improve: ['feedback_code', 'problem_summary', 'owner', 'due_date', 'done_date', 'verify_result', 'status'],
+    d8: ['complaint_time', 'customer', 'product_name', 'failure_mode', 'severity', 'status'],
+    fmea: ['product_name', 'process_name', 'failure_mode', 'severity_s', 'occurrence_o',
+      'detection_d', 'rpn', 'owner', 'status']
+  };
+
+  var GROUP_KEYS = {
+    inspect: ['', 'biz_type', 'supplier', 'inspector'],
+    ncr: ['', 'disposal', 'owner'],
+    feedback: ['', 'severity', 'problem_type', 'source'],
+    improve: ['', 'owner', 'dept'],
+    d8: ['', 'severity', 'customer'],
+    fmea: ['', 'owner', 'process_name']
+  };
+
+  QMS.page('列表', '正在加载…').then(function (c) {
+    root = c;
+    return QMS.api.get('/api/meta', { m: M });
+  }).then(function (m) {
+    meta = m;
+    document.title = m.label + ' · 质量管理 QMS';
+    var crumb = document.querySelector('.crumb');
+    if (crumb) crumb.innerHTML = '<b>' + QMS.esc(m.label) + '</b>';
+    colState.order = defaultOrder();
+    build();
+    loadViews(load);
+  }).catch(function (e) {
+    if (root) root.innerHTML = '<div class="card"><div class="empty"><p>' + QMS.esc(e.message) + '</p>' +
+      '<button class="btn primary" onclick="location.href=\'/\'">返回首页</button></div></div>';
+  });
+
+  /* 供 ui.js 筛选面板「保存为视图」使用 */
+  window.__listCtx = {
+    module: M,
+    get colState() { return colState; },
+    get groupBy() { return state.group_by; },
+    onViewsChanged: function () { loadViews(load); }
+  };
+
+  function fieldMap() {
+    var o = {};
+    meta.fields.forEach(function (f) { o[f.n] = f; });
+    return o;
+  }
+
+  function defaultOrder() {
+    var d8x = meta.kind === 'd8' ? ['_stage', '_days', '_late'] : [];
+    return ['code'].concat(d8x).concat(COLS[meta.kind] || []).concat(['_op']);
+  }
+
+  function build() {
+    var fm = fieldMap();
+    var h = '<div class="page-title">' + QMS.esc(meta.label) +
+      '<span class="sub">' + (meta.kind === 'inspect' ? '检验单支持全检/抽检，抽检按 AQL 自动带出样本量与判定数'
+        : meta.kind === 'ncr' ? '检验判不合格自动生成，关闭后回写检验单' :
+        meta.kind === 'd8' ? 'D0–D8 八步闭环，超期节点自动标红' : '') + '</span></div>';
+
+    h += '<div class="card">';
+    h += '<div class="tabs" id="tabs">' + meta.tabs.map(function (t, i) {
+      return '<div class="tab' + (i === 0 ? ' active' : '') + '" data-i="' + i + '">' + QMS.esc(t[0]) +
+        ' <span class="pill gray" data-cnt="' + i + '" style="display:none"></span></div>';
+    }).join('') + '</div>';
+
+    h += '<div class="toolbar">' +
+      '<select id="f-view" class="vsel" title="保存视图"><option value="">视图：默认</option></select>' +
+      '<button class="btn" id="btn-save-view" title="把当前筛选/列设置保存为视图">存为视图</button>' +
+      '<input type="text" id="f-q" placeholder="搜索单号 / 名称 / 批次" style="width:180px" value="' + QMS.esc(state.q) + '">' +
+      '<label class="f">日期</label><input type="date" id="f-from"><span style="color:#9CA3AF">~</span>' +
+      '<input type="date" id="f-to">' +
+      '<select id="f-status"><option value="">全部状态</option>' +
+      meta.status_list.map(function (s) { return '<option value="' + QMS.esc(s) + '">' + QMS.esc(s) + '</option>'; }).join('') +
+      '</select>' +
+      '<button class="btn" id="btn-search">查询</button>' +
+      '<button class="btn ghost" id="btn-reset">重置</button>' +
+      '<span style="width:1px;height:22px;background:#E5E7EB"></span>' +
+      '<button class="btn vbadge" id="btn-filter" data-n="0">筛选</button>' +
+      '<button class="btn" id="btn-cols">列设置</button>' +
+      '<select id="f-group" title="分组显示"><option value="">不分组</option>' +
+      (GROUP_KEYS[meta.kind] || ['']).filter(Boolean).map(function (k) {
+        var f = fm[k];
+        return '<option value="' + k + '">' + (f ? f.l : k) + '</option>';
+      }).join('') + '</select>' +
+      '<span class="spacer"></span>' +
+      '<button class="btn" id="btn-import">导入CSV</button>' +
+      '<button class="btn" id="btn-export">导出CSV</button>' +
+      '<button class="btn primary" id="btn-new">＋ 新增' + QMS.esc(meta.label) + '</button>' +
+      '</div>';
+
+    h += '<div id="tbl"></div><div id="pager"></div></div>';
+    h += '<div class="batch-bar" id="batchbar"><span class="n">已选 <b id="batch-n">0</b> 条</span>' +
+      '<span class="spacer"></span>' +
+      '<button class="btn sm primary" id="b-submit">批量提交</button>' +
+      '<button class="btn sm danger" id="b-del">批量删除</button>' +
+      '<button class="btn sm" id="b-export">批量导出</button>' +
+      '<button class="btn sm ghost" id="b-cancel">取消选择</button></div>';
+    root.innerHTML = h;
+
+    document.getElementById('f-status').value = state.status || '';
+    document.getElementById('f-group').value = state.group_by || '';
+
+    document.querySelectorAll('#tabs .tab').forEach(function (t) {
+      t.onclick = function () {
+        document.querySelectorAll('#tabs .tab').forEach(function (x) { x.classList.remove('active'); });
+        t.classList.add('active');
+        state.tab = parseInt(t.dataset.i, 10);
+        state.status = meta.tabs[state.tab][1];
+        state.page = 1;
+        document.getElementById('f-status').value = '';
+        load();
+      };
+    });
+    document.getElementById('f-view').onchange = function (e) {
+      var v = views.filter(function (x) { return String(x.id) === e.target.value; })[0];
+      if (!v) { state.viewId = null; state.conds = []; state.logic = 'and'; state.group_by = ''; applyCols(null); }
+      else applyView(v);
+      load();
+    };
+    document.getElementById('btn-save-view').onclick = saveCurrentView;
+    document.getElementById('btn-search').onclick = function () {
+      state.q = document.getElementById('f-q').value.trim();
+      state.from = document.getElementById('f-from').value;
+      state.to = document.getElementById('f-to').value;
+      state.status = document.getElementById('f-status').value;
+      state.page = 1;
+      load();
+    };
+    document.getElementById('f-q').onkeydown = function (e) {
+      if (e.key === 'Enter') document.getElementById('btn-search').click();
+    };
+    document.getElementById('btn-reset').onclick = function () {
+      state.q = ''; state.from = ''; state.to = ''; state.status = ''; state.page = 1;
+      state.conds = []; state.logic = 'and'; state.group_by = '';
+      document.getElementById('f-q').value = '';
+      document.getElementById('f-from').value = '';
+      document.getElementById('f-to').value = '';
+      document.getElementById('f-status').value = '';
+      document.getElementById('f-group').value = '';
+      updateFilterBadge();
+      load();
+    };
+    document.getElementById('btn-filter').onclick = function () {
+      QMS.filterPanel(meta, state.conds, state.logic, function (conds, logic) {
+        state.conds = conds; state.logic = logic; state.page = 1;
+        updateFilterBadge();
+        load();
+      });
+    };
+    document.getElementById('btn-cols').onclick = function () {
+      QMS.colPanel(meta, colState, function (st) {
+        colState = st;
+        saveColState();
+        load();
+      });
+    };
+    document.getElementById('f-group').onchange = function (e) {
+      state.group_by = e.target.value;
+      load();
+    };
+    document.getElementById('btn-new').onclick = function () { location.href = '/form?m=' + M; };
+    document.getElementById('btn-export').onclick = function () {
+      QMS.download('/api/export?m=' + M);
+    };
+    document.getElementById('btn-import').onclick = function () {
+      var inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = '.csv';
+      inp.onchange = function () {
+        var f = inp.files[0];
+        if (!f) return;
+        QMS.toast('正在导入…', 'info');
+        QMS.uploadCsvRaw(M, false, f).then(function (j) {
+          QMS.toast(j.msg, j.ok ? 'ok' : 'err');
+          if (j.ok) load();
+        }).catch(QMS.err);
+      };
+      inp.click();
+    };
+    document.getElementById('btn-import').title = 'CSV 表头需为中文列名，可先导出参考';
+
+    document.getElementById('b-cancel').onclick = function () { sel.clear(); updateBatch(); render(load._last); };
+    document.getElementById('b-del').onclick = batchDelete;
+    document.getElementById('b-submit').onclick = batchSubmit;
+    document.getElementById('b-export').onclick = function () {
+      if (!sel.size) return;
+      QMS.download('/api/export?m=' + M + '&ids=' + Array.from(sel).join(','));
+    };
+  }
+
+  function updateFilterBadge() {
+    var b = document.getElementById('btn-filter');
+    if (!b) return;
+    if (state.conds.length) b.setAttribute('data-n', state.conds.length);
+    else b.removeAttribute('data-n');
+  }
+
+  function updateBatch() {
+    var bar = document.getElementById('batchbar');
+    if (!bar) return;
+    bar.classList.toggle('on', sel.size > 0);
+    document.getElementById('batch-n').textContent = sel.size;
+  }
+
+  function loadViews(after) {
+    QMS.api.get('/api/views', { m: M }).then(function (d) {
+      views = d;
+      var sel2 = document.getElementById('f-view');
+      if (!sel2) { if (after) after(); return; }
+      var cur = state.viewId;
+      if (!cur) {
+        var urlV = QMS.q('view');                       /* P4: /settings/views「打开」直达 */
+        if (urlV && views.some(function (x) { return String(x.id) === String(urlV); })) cur = urlV;
+      }
+      if (!cur) {
+        var dv = views.filter(function (x) { return x.is_default; })[0];
+        if (dv) cur = dv.id;
+      }
+      sel2.innerHTML = '<option value="">视图：默认</option>' + views.map(function (v) {
+        return '<option value="' + v.id + '"' + (String(cur) === String(v.id) ? ' selected' : '') + '>' +
+          QMS.esc(v.name) + (v.is_default ? '（默认）' : '') + '</option>';
+      }).join('') + '<option value="__new" disabled>＋ 新建视图（筛选面板底部）</option>';
+      if (cur) {
+        state.viewId = cur;
+        var v = views.filter(function (x) { return String(x.id) === String(cur); })[0];
+        if (v) applyView(v);
+      } else {
+        sel2.value = '';
+      }
+      if (after) after();
+    }).catch(function () { if (after) after(); });
+  }
+
+  function applyView(v) {
+    state.viewId = v.id;
+    var f = v.filter || {};
+    state.conds = f.conds || [];
+    state.logic = f.logic || 'and';
+    state.group_by = v.group_by || '';
+    var gsel = document.getElementById('f-group');
+    if (gsel) gsel.value = state.group_by;
+    if (v.columns) applyCols(v.columns); else applyCols(null);
+    updateFilterBadge();
+  }
+
+  function applyCols(cs) {
+    if (!cs) {
+      colState = { order: defaultOrder(), hidden: [], widths: {}, freeze: false };
+    } else {
+      colState = { order: cs.order || colState.order, hidden: cs.hidden || [],
+        widths: cs.widths || {}, freeze: !!cs.freeze };
+      if (colState.order.indexOf('code') < 0) colState.order.unshift('code');
+      if (colState.order.indexOf('_op') < 0) colState.order.push('_op');
+    }
+  }
+
+  function saveCurrentView() {
+    var v = views.filter(function (x) { return String(state.viewId) === String(x.id); })[0];
+    QMS.promptForm('保存视图', [{ n: 'name', l: '视图名称', t: 'text', r: 1 }],
+      { name: v ? v.name : '' }).then(function (r) {
+      if (!r || !r.name) return;
+      QMS.api.post('/api/view/save', {
+        id: v ? v.id : null, name: r.name,
+        filter: { conds: state.conds, logic: state.logic },
+        sort: state.sort ? { field: state.sort, dir: state.dir } : null,
+        columns: colState, group_by: state.group_by,
+        is_default: v ? !!v.is_default : views.length === 0
+      }, { m: M }).then(function (j) {
+        QMS.toast(j.msg || '视图已保存', 'ok');
+        loadViews(load);
+      }).catch(QMS.err);
+    });
+  }
+
+  function saveColState() {
+    var v = views.filter(function (x) { return String(state.viewId) === String(x.id); })[0];
+    QMS.api.post('/api/view/save', {
+      id: v ? v.id : null,
+      name: v ? v.name : '我的列设置',
+      filter: v && v.filter ? v.filter : { conds: state.conds, logic: state.logic },
+      sort: v && v.sort ? v.sort : null,
+      columns: colState,
+      group_by: state.group_by,
+      is_default: v ? !!v.is_default : views.length === 0
+    }, { m: M }).then(function (j) {
+      QMS.toast('列设置已保存' + (v ? '' : '为「我的列设置」'), 'ok');
+      loadViews(load);
+    }).catch(QMS.err);
+  }
+
+  /* ---------------- 列定义 ---------------- */
+  var SPECIAL_LBL = { _stage: '当前阶段', _days: '已用天数', _late: '是否超期' };
+
+  function buildCols(fm) {
+    var defs = {
+      code: { key: 'code', label: meta.kind === 'd8' ? '客诉单编号' : '单据编号', sort: true, width: '150px',
+        render: function (r) { return '<a href="/form?m=' + M + '&id=' + r.id + '">' + QMS.esc(r.code || '—') + '</a>'; } },
+      status: { key: 'status', label: '状态', width: '96px',
+        render: function (r) { return QMS.pill(r.status); } },
+      _stage: { key: '_stage', label: '当前阶段', width: '90px',
+        render: function (r) { return '<span class="pill blue">' + QMS.esc(r._stage || '—') + '</span>'; } },
+      _days: { key: '_days', label: '已用天数', width: '84px', num: true,
+        render: function (r) { return r._days === null || r._days === undefined ? '—' : r._days; } },
+      _late: { key: '_late', label: '是否超期', width: '120px',
+        render: function (r) {
+          if (!r._late) return '<span class="pill green">正常</span>';
+          var t = (r._overdue || []).join('/');
+          return '<span class="pill red" title="超期节点：' + QMS.esc(t) + '">超期' + (t ? '（' + QMS.esc(t) + '）' : '') + '</span>';
+        } },
+      _op: { key: '_op', label: '操作', width: '110px',
+        render: function (r) {
+          return '<a class="btn sm" href="/form?m=' + M + '&id=' + r.id + '">编辑</a> ' +
+            '<a class="btn sm" href="/print?m=' + M + '&id=' + r.id + '" target="_blank">打印</a>';
+        } },
+      _ck: { key: '_ck', label: '<input type="checkbox" id="ck-all" title="全选本页">', width: '36px',
+        render: function (r) { return '<input type="checkbox" class="ck-row" data-id="' + r.id + '"' +
+          (sel.has(String(r.id)) ? ' checked' : '') + '>'; } }
+    };
+    var cols = [];
+    colState.order.forEach(function (k) {
+      if (colState.hidden.indexOf(k) >= 0) return;
+      var d = defs[k];
+      if (d) {
+        var c0 = Object.assign({}, d);
+        if (colState.widths[k]) c0.width = colState.widths[k] + 'px';
+        cols.push(c0);
+        return;
+      }
+      var f = fm[k];
+      if (!f) return;
+      var c = { key: k, label: f.l, num: (f.t === 'number' || f.t === 'int'), sort: true };
+      if (colState.widths[k]) c.width = colState.widths[k] + 'px';
+      if (k === 'result' || k === 'is_valid' || k === 'verify_result' || k === 'severity') {
+        c.width = c.width || '96px';
+        c.render = function (r) { return QMS.pill(r[k]); };
+      } else {
+        c.render = function (r) {
+          var v = r[k];
+          if (f.t === 'ref' && r[k + '__text']) v = r[k + '__text'];
+          if (c.num) return QMS.fmtNum(v);
+          if (k === 'defect_rate') return v === null || v === undefined ? '—' : QMS.fmtPct(v);
+          if (k === 'rpn') return v;
+          return QMS.esc(v === null || v === undefined || v === '' ? '—' : v);
+        };
+      }
+      cols.push(c);
+    });
+    cols = cols.filter(function (c) { return c.key !== '_op'; });
+    cols.push(Object.assign({}, defs._op));
+    if (colState.freeze) {
+      cols.forEach(function (c) { if (c.key === 'code') c.freeze = true; });
+    }
+    var withCk = [Object.assign({}, defs._ck)].concat(cols);
+    return withCk;
+  }
+
+  function renderTable(cols, rows) {
+    var wrap = document.createElement('div');
+    wrap.className = 'tablewrap';
+    var h = '<table class="grid"><thead><tr>' + cols.map(function (c) {
+      var cls = (c.num ? 'num' : '') + (c.sort ? ' sortable' : '') + (c.freeze ? ' fz' : '');
+      var w = c.width ? ' style="width:' + c.width + '"' : '';
+      var arrow = state.sort === c.key ? (state.dir === 'asc' ? ' ↑' : ' ↓') : '';
+      return '<th class="' + cls + '" data-k="' + (c.key || '') + '"' + w + '>' + c.label + arrow + '</th>';
+    }).join('') + '</tr></thead><tbody>';
+    rows.forEach(function (r) {
+      h += '<tr data-id="' + QMS.esc(r.id || '') + '">';
+      cols.forEach(function (c) {
+        var v = c.render ? c.render(r) : (r[c.key] === undefined || r[c.key] === null ? '' : r[c.key]);
+        var cls = (c.num ? 'num' : '') + (c.freeze ? ' fz' : '');
+        h += '<td class="' + cls + '">' + v + '</td>';
+      });
+      h += '</tr>';
+    });
+    h += '</tbody></table>';
+    wrap.innerHTML = h;
+    wrap.querySelectorAll('th.sortable').forEach(function (th) {
+      th.onclick = function () {
+        var k = th.dataset.k;
+        if (!k || k === '_ck' || k === '_op') return;
+        if (state.sort === k) state.dir = state.dir === 'asc' ? 'desc' : 'asc';
+        else { state.sort = k; state.dir = 'desc'; }
+        load();
+      };
+    });
+    wrap.querySelectorAll('tbody tr').forEach(function (tr) {
+      tr.style.cursor = 'pointer';
+      tr.onclick = function (e) {
+        if (e.target.closest('button,a,input')) return;
+        QMS.openDetail(M, tr.dataset.id, { onChanged: load });
+      };
+    });
+    bindCk(wrap, rows);
+    return wrap;
+  }
+
+  function bindCk(wrap, rows) {
+    var all = wrap.querySelector('#ck-all');
+    if (all) all.onchange = function () {
+      rows.forEach(function (r) {
+        if (all.checked) sel.add(String(r.id)); else sel.delete(String(r.id));
+      });
+      render(load._last);
+    };
+    wrap.querySelectorAll('.ck-row').forEach(function (ck) {
+      ck.onchange = function () {
+        if (ck.checked) sel.add(ck.dataset.id); else sel.delete(ck.dataset.id);
+        updateBatch();
+      };
+      ck.onclick = function (e) { e.stopPropagation(); };
+    });
+    updateBatch();
+  }
+
+  function groupByKey(cols, rows, key, fm) {
+    var f = fm[key];
+    var wrap = document.createElement('div');
+    wrap.className = 'tablewrap';
+    var groups = [], gmap = {};
+    rows.forEach(function (r) {
+      var raw = r[key];
+      if (f && f.t === 'ref') raw = r[key + '__text'] || raw;
+      var k = (raw === undefined || raw === null || raw === '') ? '（未填）' : String(raw);
+      if (!gmap[k]) { gmap[k] = []; groups.push(k); }
+      gmap[k].push(r);
+    });
+    var h = '<table class="grid"><thead><tr>' + cols.map(function (c) {
+      var cls = (c.num ? 'num' : '') + (c.sort ? ' sortable' : '') + (c.freeze ? ' fz' : '');
+      var w = c.width ? ' style="width:' + c.width + '"' : '';
+      return '<th class="' + cls + '" data-k="' + (c.key || '') + '"' + w + '>' + c.label + '</th>';
+    }).join('') + '</tr></thead><tbody>';
+    groups.forEach(function (g, gi) {
+      var rowsG = gmap[g];
+      var dq = rowsG.reduce(function (s, r) { return s + (parseFloat(r.defect_qty) || 0); }, 0);
+      h += '<tr class="grp" data-g="' + gi + '"><td colspan="' + cols.length + '">' +
+        '<span class="arw">▾</span> <b>' + QMS.esc(g) + '</b>' +
+        '<span class="cnt">' + rowsG.length + ' 单' +
+        (dq ? ' · 不良数合计 ' + Math.round(dq * 100) / 100 : '') + '</span></td></tr>';
+      rowsG.forEach(function (r) {
+        h += '<tr class="grp-row" data-g="' + gi + '" data-id="' + r.id + '">';
+        cols.forEach(function (c) {
+          var v = c.render ? c.render(r) : (r[c.key] === undefined || r[c.key] === null ? '' : r[c.key]);
+          h += '<td class="' + (c.num ? 'num' : '') + (c.freeze ? ' fz' : '') + '">' + v + '</td>';
+        });
+        h += '</tr>';
+      });
+      h += '<tr class="grp-foot" data-g="' + gi + '"><td colspan="' + cols.length + '">小计：' + rowsG.length +
+        ' 单，不良数合计 ' + Math.round(dq * 100) / 100 + '</td></tr>';
+    });
+    h += '</tbody></table>';
+    wrap.innerHTML = h;
+    wrap.querySelectorAll('tr.grp').forEach(function (tr) {
+      tr.onclick = function () {
+        var gi = tr.dataset.g;
+        var on = tr.classList.toggle('closed');
+        wrap.querySelectorAll('tr[data-g="' + gi + '"]').forEach(function (x) {
+          if (!x.classList.contains('grp')) x.style.display = on ? 'none' : '';
+        });
+      };
+    });
+    wrap.querySelectorAll('tr.grp-row').forEach(function (tr) {
+      tr.onclick = function (e) {
+        if (e.target.closest('button,a,input')) return;
+        QMS.openDetail(M, tr.dataset.id, { onChanged: load });
+      };
+    });
+    bindCk(wrap, rows);
+    return wrap;
+  }
+
+  /* ---------------- 数据加载 ---------------- */
+  function load() {
+    var tabStatus = state.status || '';
+    var result = '';
+    if (tabStatus.indexOf('result:') === 0) { result = tabStatus.slice(7); tabStatus = ''; }
+    var tbl = document.getElementById('tbl');
+    if (tbl && !load._last) tbl.innerHTML = '<div class="skl"><div></div><div></div><div></div></div>';
+    var params = { m: M, page: state.page, size: state.size, q: state.q, status: tabStatus,
+      from: state.from, to: state.to, sort: state.sort, dir: state.dir, result: result };
+    if (state.conds.length) {
+      params.conds = JSON.stringify(state.conds);
+      params.logic = state.logic;
+    }
+    QMS.api.get('/api/rows', params).then(function (d) {
+      load._last = d;
+      render(d);
+    }).catch(QMS.err);
+  }
+
+  function render(d) {
+    load._last = d;
+    var fm = fieldMap();
+    var cols = buildCols(fm);
+    var box = document.getElementById('tbl');
+    box.innerHTML = '';
+    if (state.group_by && d.items.length) {
+      box.appendChild(groupByKey(cols, d.items, state.group_by, fm));
+    } else {
+      box.appendChild(renderTable(cols, d.items));
+    }
+    var pg = document.getElementById('pager');
+    pg.innerHTML = '';
+    pg.appendChild(QMS.pager(d, function (p) { state.page = p; load(); }));
+
+    var cnt = d.status_counts || {};
+    var totalAll = Object.keys(cnt).reduce(function (s, k) { return s + cnt[k]; }, 0);
+    document.querySelectorAll('[data-cnt]').forEach(function (el) {
+      var i = parseInt(el.dataset.cnt, 10);
+      var st = meta.tabs[i][1];
+      var n = 0;
+      if (!st) n = totalAll;
+      else if (st.indexOf('result:') === 0) n = (d.result_counts || {})[st.slice(7)] || 0;
+      else st.split('|').forEach(function (s) { n += (cnt[s] || 0); });
+      el.style.display = 'inline-block';
+      el.textContent = n;
+    });
+    updateBatch();
+  }
+
+  /* ---------------- 批量操作 ---------------- */
+  function batchSubmit() {
+    if (!sel.size) return;
+    var ids = Array.from(sel);
+    QMS.confirm('对选中的 ' + ids.length + ' 条执行「提交」？仅对处于可提交状态的记录生效。', '批量提交').then(function (yes) {
+      if (!yes) return;
+      var okN = 0, failN = 0, lastErr = '';
+      var chain = Promise.resolve();
+      ids.forEach(function (id) {
+        chain = chain.then(function () {
+          return QMS.api.post('/api/action', { id: id, action: 'submit' }, { m: M })
+            .then(function () { okN++; })
+            .catch(function (e) { failN++; lastErr = e.message; });
+        });
+      });
+      chain.then(function () {
+        QMS.toast('批量提交完成：成功 ' + okN + '，失败 ' + failN + (lastErr ? '（' + lastErr + '）' : ''), failN ? 'err' : 'ok');
+        sel.clear();
+        load();
+      });
+    });
+  }
+
+  function batchDelete() {
+    if (!sel.size) return;
+    var ids = Array.from(sel);
+    QMS.confirm('确认删除选中的 ' + ids.length + ' 条？仅「草稿 / 已驳回 / 不属实」状态可删除，操作可在日志中追溯。', '批量删除').then(function (yes) {
+      if (!yes) return;
+      var okN = 0, failN = 0, lastErr = '';
+      var chain = Promise.resolve();
+      ids.forEach(function (id) {
+        chain = chain.then(function () {
+          return QMS.api.post('/api/delete', { id: id }, { m: M })
+            .then(function () { okN++; })
+            .catch(function (e) { failN++; lastErr = e.message; });
+        });
+      });
+      chain.then(function () {
+        QMS.toast('批量删除完成：成功 ' + okN + '，失败 ' + failN + (lastErr ? '（' + lastErr + '）' : ''), failN ? 'err' : 'ok');
+        sel.clear();
+        load();
+      });
+    });
+  }
+})();
+</script>
+</body>
+</html>

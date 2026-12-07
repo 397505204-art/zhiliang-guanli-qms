@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>质量管理工作台 · 使用说明</title>
+<style>
+  :root { --p:#1B3B6F; --p2:#2B6CB0; --line:#E5E7EB; --muted:#6B7280; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #F5F7FA; color: #1F2937; font-size: 14px; line-height: 1.85;
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+  }
+  .wrap { max-width: 940px; margin: 0 auto; padding: 0 20px 60px; }
+  header {
+    background: linear-gradient(105deg,#1B3B6F,#2B5EA8 60%,#3B7DD8); color: #fff;
+    padding: 34px 0 30px; margin-bottom: 22px;
+  }
+  header .wrap { padding-bottom: 0; }
+  header h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: 1px; }
+  header p { margin: 0; opacity: .85; font-size: 13px; }
+  h2 {
+    font-size: 19px; margin: 34px 0 12px; padding-left: 10px;
+    border-left: 4px solid var(--p2); color: var(--p);
+  }
+  h3 { font-size: 15px; margin: 20px 0 8px; color: #24466f; }
+  p { margin: 8px 0; }
+  ul, ol { margin: 8px 0 8px 22px; padding: 0; }
+  li { margin: 4px 0; }
+  code {
+    background: #EEF2F8; padding: 1px 5px; border-radius: 3px;
+    font-family: Consolas, monospace; font-size: 13px; color: #23456f;
+  }
+  .card { background: #fff; border-radius: 10px; padding: 20px 24px; margin: 14px 0; box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+  .shot { margin: 14px 0 6px; }
+  .shot img { width: 100%; border: 1px solid var(--line); border-radius: 8px; display: block; }
+  .cap { color: var(--muted); font-size: 12px; text-align: center; margin-top: 6px; }
+  .tip { background: #F2F8FF; border-left: 4px solid var(--p2); padding: 10px 14px; border-radius: 6px; margin: 12px 0; }
+  .warn { background: #FFF7EC; border-left: 4px solid #E08A1E; padding: 10px 14px; border-radius: 6px; margin: 12px 0; }
+  table { width: 100%; border-collapse: collapse; margin: 10px 0; background: #fff; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; font-size: 13px; }
+  th { background: #F8FAFC; }
+  .toc { background: #fff; border-radius: 10px; padding: 16px 22px; box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+  .toc a { color: var(--p2); text-decoration: none; }
+  .toc a:hover { text-decoration: underline; }
+  .step { display: inline-block; width: 22px; height: 22px; line-height: 22px; text-align: center;
+    background: var(--p2); color: #fff; border-radius: 50%; font-size: 12px; margin-right: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>质量管理工作台 · 使用说明</h1>
+    <p>绿色单机版 v1　|　免安装、不联网、数据只在你自己的电脑上</p>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <div class="toc">
+    <b>目录</b>
+    <ol>
+      <li><a href="#start">怎么打开（30 秒上手）</a></li>
+      <li><a href="#home">首页：先看什么</a></li>
+      <li><a href="#iqc">检验员：发起一次检验</a></li>
+      <li><a href="#ncr">主管：处理不良品</a></li>
+      <li><a href="#q">质量问题：反馈 → 改善</a></li>
+      <li><a href="#d8">客诉：8D 闭环</a></li>
+      <li><a href="#board">看板：数字怎么看</a></li>
+      <li><a href="#master">基础数据怎么维护</a></li>
+      <li><a href="#backup">备份、恢复与换电脑</a></li>
+      <li><a href="#faq">常见问题</a></li>
+    </ol>
+  </div>
+
+  <h2 id="start">一、怎么打开</h2>
+  <div class="card">
+    <p><span class="step">1</span>把 <b>质量管理工作台</b> 文件夹整个复制到电脑任意位置（U 盘也行，路径别太深，不要放在中文空格很多的目录）。</p>
+    <p><span class="step">2</span>双击文件夹里的 <b>启动.bat</b>。会弹出一个黑色窗口，<b>不要关</b>，它就是这个程序本身。</p>
+    <p><span class="step">3</span>约 3–5 秒后浏览器自动打开首页。若没自动打开，手动访问 <code>http://127.0.0.1:8765/</code>。</p>
+    <p><span class="step">4</span>用完想关掉：关掉那个黑色窗口，或双击 <b>停止.bat</b>。数据已经随时保存在硬盘上，不会丢。</p>
+    <div class="tip">不需要安装 Python、不需要联网、不需要注册账号。第一次启动会自动在你电脑上建好数据库。</div>
+  </div>
+
+  <h2 id="home">二、首页：先看什么</h2>
+  <div class="card">
+    <p>首页从上到下是：<b>快捷办理</b>（8 个常用单据一键新建）→ <b>快捷看板</b>（6 个统计入口）→
+      <b>4 张 KPI 卡</b>（客诉数量、严重问题数量、待执行数量、非严重问题数量）→ <b>客诉趋势</b> →
+      <b>待办提醒</b> → <b>七类质检反馈统计</b>（每个页签都有自己的 KPI 与趋势）→ <b>最近客诉</b>。</p>
+    <div class="shot"><img src="screenshots/home.png" alt="首页"><div class="cap">首页：快捷办理、快捷看板、KPI、趋势与待办</div></div>
+    <div class="tip">「待办提醒」直接告诉你哪些单据卡在待审批/待确认，点「去处理」直达列表。</div>
+  </div>
+
+  <h2 id="iqc">三、检验员：发起一次检验</h2>
+  <div class="card">
+    <p>以 IQC 来料检验为例（PQC/FQC/OQC/库存检验界面完全一致）：</p>
+    <ol>
+      <li>左侧 <b>IQC 来料检验 → 来料检验单</b>，点右上「＋ 新增来料检验单」。</li>
+      <li><b>基本信息</b>：业务类型（外购入库/委外入库/退货入库）、申请日期、供应商、车间（选了车间，班组下拉会自动只显示该车间的班组）。</li>
+      <li><b>检验信息</b>：先选「物料编码」，名称/规格/单位自动带出；再选「质检方案」，检验项目明细自动生成。</li>
+      <li>填「报检数量」，检验方式选 <b>抽检</b>：系统按 GB/T2828.1-2012 自动带出样本量、Ac、Re（可手改）。</li>
+      <li>在 <b>检验项目明细</b> 里逐行填实测值：定量项落在公差上下限内自动判「合格」，超差自动判「不合格」；
+        每行可填「不良数量」（默认不合格记 1）。</li>
+      <li>看 <b>检验结果汇总</b> 卡：样本数 / 合格数 / 不合格数 / 不良率 一目了然，不良率 = 不良数 ÷ 样本量。</li>
+      <li>填检验员、检验日期，<b>保存</b> → <b>提交</b>。</li>
+    </ol>
+    <div class="shot"><img src="screenshots/form_iqc.png" alt="来料检验单"><div class="cap">检验单：选物料自动带出、选方案带出明细、实测值自动判定</div></div>
+    <div class="warn">若某项不良数需要人工认定（不是简单计数），在「锁定不良数」选「是」，再手工改不良数，系统就不再按明细覆盖。</div>
+  </div>
+
+  <h2 id="ncr">四、主管：处理不良品</h2>
+  <div class="card">
+    <p>检验单判「不合格」并提交后，系统自动生成一张对应的 <b>不良处理单</b>（草稿态，已带回检验单号、物料、批次、不良数）。</p>
+    <ol>
+      <li>打开不良处理单：填不良原因、处理方式（退货/让步接收/返工/返修/报废/挑选/特采）、责任人。</li>
+      <li>若需要 MRP 评审，把「是否需要MRP评审」选 <b>是</b>：流程会多一个 MRP 节点，且评审意见必填。</li>
+      <li>提交 → 审批 →（MRP评审）→ 审批通过 → <b>关闭</b>（关闭前必须填处理方式与处理意见）。</li>
+      <li>关闭后，系统自动把处理单号与处理结果回写到原检验单的「不合格描述」里，闭环留痕。</li>
+    </ol>
+    <div class="shot"><img src="screenshots/list_ncr.png" alt="不良处理单列表"><div class="cap">不良处理单列表：按状态分页签，可搜索单号/物料/批次</div></div>
+  </div>
+
+  <h2 id="q">五、质量问题：反馈 → 改善</h2>
+  <div class="card">
+    <p><b>反馈</b>：质量问题管理 → 质量问题反馈 → 新增。填来源（来料/制程/成品/客诉/库存/其他）、问题类型、严重程度、描述、照片、责任人、处理期限。</p>
+    <p><b>确认</b>：待确认状态下，点「确认属实并转改善」，系统自动生成改善单并回填单号；若「确认不属实」，进入独立终态，不计入已关闭统计。</p>
+    <p><b>改善</b>：填原因分析（支持 5Why 多行）、临时措施、长期措施 → 提交 → 审批 → 整改中 → 提交验证。</p>
+    <p><b>验证</b>：验证「有效」才可关闭；验证「无效」退回整改中，重新整改后再验证。</p>
+  </div>
+
+  <h2 id="d8">六、客诉：8D 闭环</h2>
+  <div class="card">
+    <p>8D 客诉流程 → 新增。表头填投诉时间、客户、客户反馈人、产品、失效类别/失效模式、严重程度、问题照片。</p>
+    <p>然后按 <b>D0 应急响应 → D1 小组 → D2 描述 → D3 围堵 → D4 根因（产生原因 5Why + 流出原因 5Why）→
+      D5 永久对策 → D6 验证 → D7 标准化 → D8 结案</b> 逐步填写，每步都可点「推进到下一阶段」，也可退回上一阶段，每次变更都记入步骤时间轴。</p>
+    <div class="shot"><img src="screenshots/list_d8.png" alt="8D列表"><div class="cap">8D 列表：当前阶段、已用天数、是否超期（超期节点标红）</div></div>
+    <p>D7 页签里点 <b>「生成FMEA记录」</b>，会把失效模式、失效后果、现行控制带进 FMEA 库，并自动写上来源 8D 单号。</p>
+    <p>D8 结案前必须填「经验教训」；结案后该单不再计入「待执行数量」。</p>
+    <div class="tip">超期判定默认：D3 24 小时、D4 72 小时、D5 7 天、D8 30 天，可在「设置」里按公司实际调整。</div>
+  </div>
+
+  <h2 id="board">七、看板：数字怎么看</h2>
+  <div class="card">
+    <p>7 个看板：统计分析、质量反馈统计、IQC 来料质量统计、PQC 半成品质量统计、FQC 成品质量统计、OQC 货品质量统计、库存质量统计。
+      每个看板都是「KPI 卡 + 趋势图 + 分布图 + 明细表」，右上角可切「近 6 月 / 近 12 月 / 本年 / 全部」。</p>
+    <div class="shot"><img src="screenshots/dashboard.png" alt="来料质量统计"><div class="cap">IQC 来料质量统计：批次、合格率、报检数量、不良数、合格数、平均不良率</div></div>
+    <table>
+      <tr><th style="width:190px">指标</th><th>口径</th></tr>
+      <tr><td>不良率</td><td>不良数 ÷ 样本量 × 100%，保留 2 位；样本量为 0 显示「—」</td></tr>
+      <tr><td>不良数</td><td>Σ 明细「不良数量」（不合格行默认 1，可逐行改）；可手工覆盖并锁定</td></tr>
+      <tr><td>合格数</td><td>样本量 − 不良数</td></tr>
+      <tr><td>批次合格率</td><td>合格批次数 ÷ 检验批次数 × 100%</td></tr>
+      <tr><td>检验合格率（按数量）</td><td>(报检数量 − 不良数) ÷ 报检数量 × 100%</td></tr>
+      <tr><td>严重问题数量</td><td>严重程度为「致命/严重」且确认属实的记录数</td></tr>
+    </table>
+    <div class="tip">看板下方明细表与上方数字同源，点「查看」可下钻到具体单据。</div>
+  </div>
+
+  <h2 id="master">八、基础数据怎么维护</h2>
+  <div class="card">
+    <p>左侧「基础数据」→ 15 张表在左边切换：仓库、车间班组、工序名称、物料信息、产品信息、客户信息、供应商信息、不良原因、不良品处理方式、检验项目、质检方案、抽样标准、客诉类型、失效模式、故障定位。</p>
+    <div class="shot"><img src="screenshots/master.png" alt="基础数据"><div class="cap">基础数据：左侧 15 张表切换，右侧增删改查 + 导入导出</div></div>
+    <ul>
+      <li><b>新增/编辑</b>：双击行，或点行尾「编辑」。</li>
+      <li><b>停用</b>：不用了就「停用」，下拉里不再出现，但历史单据仍保留。</li>
+      <li><b>删除</b>：已被单据引用的会拦下来，并告诉你被哪张表引用了多少条 —— 请改成停用。</li>
+      <li><b>批量导入</b>：点「下载模板」→ 按中文表头填 → 「导入CSV」。导出同样一键，Excel 打开不乱码。</li>
+      <li><b>质检方案</b>：编辑时勾选关联的检验项目，检验单选方案就能自动带出明细。</li>
+    </ul>
+  </div>
+
+  <h2 id="backup">九、备份、恢复与换电脑</h2>
+  <div class="card">
+    <ul>
+      <li><b>备份</b>：双击 <b>备份.bat</b>，或「设置 → 立即备份」。备份放在 <code>backup\</code>，默认留 30 份，文件名带时间。</li>
+      <li><b>恢复</b>：设置页备份列表点「恢复」；系统会先把当前库再备份一份，再覆盖，避免误操作。</li>
+      <li><b>换电脑</b>：关掉黑窗口 → 复制整个 <b>质量管理工作台</b> 文件夹 → 在新电脑双击 <b>启动.bat</b>。不需要装任何东西。</li>
+      <li><b>设置</b>：公司名（打印时显示）、编号规则说明、8D 超期阈值、自动联动开关、列表每页条数、备份保留份数。</li>
+    </ul>
+    <div class="warn">正式使用前，请在设置页点「清空业务数据」，把演示数据清掉；基础数据可保留后按实际修改。</div>
+  </div>
+
+  <h2 id="faq">十、常见问题</h2>
+  <div class="card">
+    <table>
+      <tr><th style="width:230px">现象</th><th>处理</th></tr>
+      <tr><td>双击 启动.bat 一闪而过</td><td>右键「以管理员身份运行」再试；或看 <code>logs\app.log</code> 最后几行</td></tr>
+      <tr><td>提示端口被占用</td><td>系统会自动改用 8766 / 8767，黑窗口里会打印实际地址，按那个地址访问</td></tr>
+      <tr><td>浏览器没自动弹出</td><td>手动打开 <code>http://127.0.0.1:8765/</code></td></tr>
+      <tr><td>新建的单据找不到</td><td>确认页签是「全部」，并清空日期与关键字筛选</td></tr>
+      <tr><td>基础数据删不掉</td><td>已被单据引用，按提示改成「停用」</td></tr>
+      <tr><td>CSV 导入报「表头不匹配」</td><td>先「下载模板」，用模板的中文表头填数据</td></tr>
+      <tr><td>两个人能同时用吗</td><td>不能。这是单机版，数据在本机；需要多人协作请用服务器版</td></tr>
+    </table>
+  </div>
+
+  <h2 id="ui">十一、界面增强（前端复刻）</h2>
+  <div class="card">
+    <p>本版本在原有 10 个页面上完成四期界面复刻，全部零第三方包、离线运行。详细文档见 <code>docs\UI_第1期.md</code> ～ <code>docs\UI_第4期.md</code> 与 <code>docs\UI_验收.md</code>（20 条验收全过）。</p>
+    <ul>
+      <li><b>待办中心</b>：左侧四项待办（我的待办 / 我发起的 / 我处理的 / 抄送我的）带角标，按模块分组，超期红条置顶。</li>
+      <li><b>抽屉详情</b>：列表点行右侧弹出抽屉（不跳页），7 区块：关键信息 / 单据 / 明细 / 关联单据（可点击跳转）/ 附件墙 / 操作时间轴 / 流程进度；底部按钮直接审批、签名、打印。</li>
+      <li><b>流程可视化</b>：抽屉「流程」页签展示流转图（8D 九节点三态、处理单 MRP 分支），节点可点查看责任人与时间。</li>
+      <li><b>附件与签名</b>：拖拽 / Ctrl+V 粘贴上传，图片自动压缩并显示缩略墙，点击全屏预览（滚轮缩放）；抽屉「签名」按钮手写签名，自动出现在打印页签核栏。</li>
+      <li><b>列表增强</b>：列设置（显隐/顺序/宽度/冻结）、筛选器（且/或组合）、保存为视图、勾选批量提交/删除/导出、分组小计。</li>
+      <li><b>全局搜索</b>：顶部搜索框（Ctrl+K）跨模块搜单号 / 物料 / 客户。</li>
+      <li><b>可配置层</b>：设置页新增四个入口——表单配置（显隐/必填/顺序/分组名）、视图管理（设默认/复制）、看板配置（组件选预置指标搭三列看板）、打印模板（字段勾选 + A4 实时预览）。配置全部存本机数据库，重启与换机均保留。</li>
+    </ul>
+    <div class="tip">快捷键：Esc 关闭弹层抽屉　Ctrl+K 全局搜索　Ctrl+S 保存草稿　Ctrl+P 打印。</div>
+  </div>
+
+  <p style="text-align:center;color:#9CA3AF;font-size:12px;margin-top:34px">
+    质量管理工作台 v1 · 单机绿色版　|　所有数据保存在 <code>data\qms.db</code>，请定期备份
+  </p>
+</div>
+</body>
+</html>

@@ -1,0 +1,883 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>首件 / 发货检验 · 质量管理 QMS</title>
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/assets/tpl.css">
+</head>
+<body class="tpl-body">
+<script src="/assets/app.js"></script>
+<script>
+(function () {
+  var M = QMS.q('m') || 'pqc';
+  var ID = QMS.q('id') || '';
+  var list = [], def = null, state = null, row = null, busy = false, productTimer = null;
+
+  if (M !== 'pqc' && M !== 'oqc') { document.body.innerHTML = '<div class="tp-empty">该模块不使用模板录入</div>'; return; }
+
+  function today() {
+    var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function esc(s) { return QMS.esc(s === null || s === undefined ? '' : String(s)); }
+  function rid() { return ID ? parseInt(ID, 10) : 0; }
+
+  function blankState(d) {
+    var st = { h: {}, r: {}, m: {}, photos: {}, sign: {}, extra: {}, conclusion: '', disposition: '', remark: '' };
+    (d.header || []).forEach(function (f) {
+      st.h[f.n] = f.type === 'date' ? today() : (f.type === 'select' && f.options ? (f.n === 'sampling' ? '抽检' : f.options[0]) : '');
+    });
+    (d.blocks || []).forEach(function (b, bi) {
+      if (b.type === 'check') {
+        (b.rows || []).forEach(function (r, ri) {
+          st.r[bi + '-' + ri] = { result: r.nores ? '' : '合格', opts: [], v: '', f: {}, note: '' };
+        });
+      } else if (b.type === 'measure') {
+        (b.rows || []).forEach(function (r, ri) {
+          var arr = [];
+          for (var i = 0; i < (r.samples || 4); i++) arr.push('');
+          st.m[bi + '-' + ri] = { v: arr };
+        });
+      } else if (b.type === 'sign') {
+        (b.roles || []).forEach(function (r) { st.sign[r.n] = { label: r.label, name: '', date: '' }; });
+      } else if (b.type === 'photos') {
+        (b.slots || []).forEach(function (p) { st.photos[p.n] = []; });
+      }
+    });
+    st.conclusion = conclusionOptions(d)[0] || '';
+    return st;
+  }
+
+  function conclusionOptions(d) {
+    var out = [];
+    (d.blocks || []).forEach(function (b) { if (b.type === 'conclusion') out = b.options || []; });
+    return out;
+  }
+
+  function mergeState(d, saved) {
+    var st = blankState(d);
+    if (!saved || typeof saved !== 'object') return st;
+    ['h', 'r', 'm', 'photos', 'sign', 'extra'].forEach(function (k) {
+      if (saved[k] && typeof saved[k] === 'object') {
+        Object.keys(saved[k]).forEach(function (x) { st[k][x] = saved[k][x]; });
+      }
+    });
+    if (saved.conclusion) st.conclusion = saved.conclusion;
+    if (saved.disposition) st.disposition = saved.disposition;
+    if (saved.remark) st.remark = saved.remark;
+    return st;
+  }
+
+  function load() {
+    var p = [QMS.api.get('/api/tpl_list', { m: M })];
+    if (ID) p.push(QMS.api.get('/api/row', { m: M, id: ID }));
+    Promise.all(p).then(function (r) {
+      list = r[0] || [];
+      row = r[1] || null;
+      if (row) {
+        if (!row.tpl_key) { location.href = '/form?m=' + M + '&id=' + ID; return; }
+        return QMS.api.get('/api/tpl', { m: M, key: row.tpl_key }).then(function (d) {
+          def = d;
+          var saved = {};
+          try { saved = JSON.parse(row.tpl_json || '{}'); } catch (e) { saved = {}; }
+          state = mergeState(def, saved);
+          render();
+        });
+      }
+      render();
+    }).catch(function (e) { QMS.err(e); });
+  }
+
+  function choose(key) {
+    QMS.api.get('/api/tpl', { m: M, key: key }).then(function (d) {
+      def = d;
+      state = blankState(d);
+      render();
+    }).catch(function (e) { QMS.err(e); });
+  }
+
+  function topHtml() {
+    var status = row ? (row.status || '草稿') : '新单';
+    var code = row && row.code ? row.code : (ID ? '' : '保存后自动生成');
+    var canSubmit = !row || status === '草稿' || status === '已驳回';
+    var canClose = row && status === '已通过';
+    return '<div class="tp-top"><div>' +
+      '<h1 class="tp-title">' + esc(def ? def.title : (M === 'pqc' ? '首件检验' : '发货检验')) + '</h1>' +
+      '<div class="tp-sub">' + (def ? esc(def.form_no) + ' · ' : '') + '编号 <b>' + esc(code || '—') + '</b>' +
+      '<span class="tp-status">' + esc(status) + '</span></div></div>' +
+      '<div class="tp-actions">' +
+      '<a class="tp-btn ghost" href="/list?m=' + M + '">返回列表</a>' +
+      (def ? '<button class="tp-btn" data-act="save">保存</button>' +
+        (canSubmit ? '<button class="tp-btn green" data-act="submit">提交</button>' : '') +
+        (canClose ? '<button class="tp-btn" data-act="close">关闭</button>' : '') +
+        '<button class="tp-btn" data-act="print">打印</button>' +
+        (row && row.id ? '<a class="tp-btn" href="/api/tpl_xlsx?m=' + M + '&id=' + row.id + '">Excel</a>' : '') : '') +
+      '</div></div>';
+  }
+
+  function pickerHtml() {
+    return '<div class="tp-card"><div class="tp-sec">选择报告模板</div>' +
+      '<div class="tp-tip">' + (M === 'pqc' ? '按工序选择，选中后整张表就是该工序的首件检验表。' : '按产品选择，选中后整张表就是该产品的出货检验表。') + '</div>' +
+      '<div class="tp-picker">' + list.map(function (t) {
+        return '<button class="tp-pick" data-pick="' + esc(t.key) + '"><b>' + esc(t.label) + '</b><span>' + esc(t.title) + '</span></button>';
+      }).join('') + '</div></div>';
+  }
+
+  function headerHtml() {
+    if (!def.header || !def.header.length) return '';
+    return '<div class="tp-card"><div class="tp-sec">表头</div><div class="tp-grid">' +
+      def.header.map(function (f) {
+        var v = state.h[f.n] === undefined ? '' : state.h[f.n];
+        var cls = f.type === 'select' ? 'tp-sel' : 'tp-in';
+        var inner;
+        if (f.type === 'select') {
+          inner = '<select class="' + cls + '" data-h="' + esc(f.n) + '">' +
+            (f.options || []).map(function (o) {
+              return '<option' + (o === v ? ' selected' : '') + '>' + esc(o) + '</option>';
+            }).join('') + '</select>';
+        } else {
+          inner = '<input class="' + cls + '" type="' + (f.type === 'number' ? 'number' : (f.type === 'date' ? 'date' : 'text')) +
+            '" data-h="' + esc(f.n) + '" value="' + esc(v) + '"' + (f.type === 'number' ? ' step="any"' : '') + '>';
+        }
+        return '<div class="tp-f" style="grid-column:span ' + (f.w || 1) + '"><label>' + esc(f.label) +
+          (f.req ? ' <i>*</i>' : '') + '</label>' + inner +
+          (f.suffix ? '<span class="tp-unit">' + esc(f.suffix) + '</span>' : '') + '</div>';
+      }).join('') + '</div></div>';
+  }
+
+  function chipsHtml(k, rowDef, data) {
+    var mode = rowDef.mode;
+    if (mode === 'defects' || mode === 'choice') {
+      return '<div class="tp-chips">' + (rowDef.options || []).map(function (o) {
+        var on = mode === 'defects' ? (data.opts || []).indexOf(o) >= 0 : data.v === o;
+        return '<button type="button" class="tp-chip' + (on ? ' on' : '') + '" data-k="' + k + '" data-opt="' + esc(o) + '" data-mode="' + mode + '">' + esc(o) + '</button>';
+      }).join('') + '</div>';
+    }
+    if (mode === 'fields') {
+      return '<div class="tp-fields">' + (rowDef.fields || []).map(function (f) {
+        var v = (data.f || {})[f.n] || '';
+        return '<div><label>' + esc(f.label) + '</label><input class="tp-in" data-k="' + k + '" data-f="' + esc(f.n) + '" data-item="' + esc(rowDef.item) + '" value="' + esc(v) + '"></div>';
+      }).join('') + '</div>';
+    }
+    if (mode === 'certs') {
+      return '<div class="tp-certs">' + (rowDef.certs || []).map(function (c) {
+        return '<img src="' + esc(c.src) + '" alt="' + esc(c.label) + '" title="' + esc(c.label) + '">';
+      }).join('') + '</div>';
+    }
+    if (mode === 'text') {
+      return '<input class="tp-txt" data-k="' + k + '" data-v="1" data-item="' + esc(rowDef.item) + '" value="' + esc(data.v || '') + '">';
+    }
+    return '<span style="color:#94A3B8">—</span>';
+  }
+
+  function checkHtml(b, bi) {
+    var rows = b.rows || [], html = '', i = 0;
+    html += '<div class="tp-card"><div class="tp-sec">' + esc(b.title || '检验项目') + '</div>' +
+      '<div class="tp-tblwrap"><table class="tp-table"><thead><tr><th style="width:92px">项目</th><th style="width:22%">检验要求</th>' +
+      '<th>检验结果</th><th style="width:92px">判定</th><th style="width:13%">备注</th></tr></thead><tbody>';
+    while (i < rows.length) {
+      var g = rows[i].g, j = i;
+      while (j < rows.length && rows[j].g === g) j++;
+      var span = j - i;
+      for (var x = i; x < j; x++) {
+        var r = rows[x], k = bi + '-' + x, data = state.r[k] || { result: '', opts: [], v: '', f: {}, note: '' };
+        html += '<tr>';
+        if (x === i) html += '<td class="grp" rowspan="' + span + '">' + esc(g || '') + '</td>';
+        html += '<td class="item">' + esc(r.item) + '</td>';
+        html += '<td class="req">' + esc(r.req || '') + '</td>';
+        html += '<td class="res">' + chipsHtml(k, r, data) + '</td>';
+        html += '<td class="judge' + (r.nores ? ' none' : '') + '">' + (r.nores ? '<span style="color:#94A3B8">—</span>' :
+          '<span class="tp-res">' +
+          '<button type="button" data-k="' + k + '" data-res="合格" class="' + (data.result === '合格' ? 'on' : '') + '" data-v="合格">合格</button>' +
+          '<button type="button" data-k="' + k + '" data-res="不合格" class="' + (data.result === '不合格' ? 'on' : '') + '" data-v="不合格">不合格</button>' +
+          '</span>') + '</td>';
+        html += '<td class="note"><input class="tp-txt tp-note" data-k="' + k + '" data-note="1" value="' + esc(data.note || '') + '"></td>';
+        html += '</tr>';
+      }
+      i = j;
+    }
+    return html + '</tbody></table></div></div>';
+  }
+
+  function measureHtml(b, bi) {
+    var n = 1;
+    (b.rows || []).forEach(function (r) { n = Math.max(n, r.samples || 4); });
+    var html = '<div class="tp-card"><div class="tp-sec">' + esc(b.title || '尺寸') + '</div>' +
+      '<div class="tp-tblwrap"><table class="tp-table tp-measure"><thead><tr><th style="width:22%">项目</th><th style="width:18%">标准要求</th>';
+    for (var i = 0; i < n; i++) html += '<th class="num">' + (i + 1) + '</th>';
+    html += '</tr></thead><tbody>';
+    (b.rows || []).forEach(function (r, ri) {
+      var k = bi + '-' + ri, data = state.m[k] || { v: [] };
+      html += '<tr><td class="item">' + esc(r.item) + '</td><td class="req">' + esc(r.std || '') + '</td>';
+      for (var s = 0; s < n; s++) {
+        html += '<td class="num"><input class="tp-in" data-m="' + k + '" data-i="' + s + '" value="' + esc((data.v || [])[s] || '') + '"></td>';
+      }
+      html += '</tr>';
+    });
+    return html + '</tbody></table></div></div>';
+  }
+
+  function refHtml(b) {
+    return '<div class="tp-card"><div class="tp-sec">' + esc(b.title || '参考数据') + '</div>' +
+      '<table class="tp-ref"><thead><tr>' + (b.cols || []).map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') +
+      '</tr></thead><tbody>' + (b.rows || []).map(function (r) {
+        return '<tr>' + r.map(function (v) { return '<td>' + esc(v) + '</td>'; }).join('') + '</tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+
+  function conclusionHtml(b) {
+    var html = '<div class="tp-card"><div class="tp-sec">结论</div><div class="tp-concl">' +
+      (b.options || []).map(function (o) {
+        return '<label><input type="radio" name="tp-concl" data-concl="1" value="' + esc(o) + '"' +
+          (state.conclusion === o ? ' checked' : '') + '> ' + esc(o) + '</label>';
+      }).join('') + '</div>';
+    if ((b.disposition || []).length) {
+      html += '<div class="tp-concl"><span style="font-size:12px;color:#64748B;align-self:center">不良处理方式：</span>' +
+        b.disposition.map(function (o) {
+          return '<label><input type="radio" name="tp-disp" data-disp="1" value="' + esc(o) + '"' +
+            (state.disposition === o ? ' checked' : '') + '> ' + esc(o) + '</label>';
+        }).join('') + '</div>';
+    }
+    var hasRemark = false;
+    (b.extras || []).forEach(function (x) {
+      if (x.n === 'remark') hasRemark = true;
+      var v = (state.extra || {})[x.n] || '';
+      html += '<div class="tp-extra"><label>' + esc(x.label) + '</label><textarea data-extra="' + esc(x.n) + '">' + esc(v) + '</textarea></div>';
+    });
+    if (!hasRemark) {
+      html += '<div class="tp-extra"><label>备注</label><textarea data-remark="1">' + esc(state.remark || '') + '</textarea></div>';
+    }
+    return html + '</div>';
+  }
+
+  function signHtml(b) {
+    return '<div class="tp-card"><div class="tp-sec">签名</div><div class="tp-sign">' +
+      (b.roles || []).map(function (r) {
+        var s = state.sign[r.n] || { name: '', date: '' };
+        if (r.date_only) {
+          return '<div class="tp-f"><label>' + esc(r.label) + '</label><input class="tp-in" type="date" data-sign="' + esc(r.n) + '" data-sdate="1" value="' + esc(s.date || '') + '"></div>';
+        }
+        return '<div class="tp-f"><label>' + esc(r.label) + '</label><input class="tp-in" data-sign="' + esc(r.n) + '" value="' + esc(s.name || '') + '">' +
+          (r.date ? '<input class="tp-in" style="margin-top:5px" type="date" data-sign="' + esc(r.n) + '" data-sdate="1" value="' + esc(s.date || '') + '">' : '') + '</div>';
+      }).join('') + '</div></div>';
+  }
+
+
+  /* ================= 卡片版式（layout=card：注塑 / CNC） ================= */
+  var SEQ = 0;
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  function cardHead(no, title, hint, badge) {
+    return '<div class="cd-head"><span class="cd-no">' + pad2(no) + '</span>' +
+      '<div class="cd-tt"><b>' + esc(title) + '</b>' +
+      (hint ? '<span>' + esc(hint) + '</span>' : '') + '</div>' +
+      (badge ? '<span class="cd-badge">' + esc(badge) + '</span>' : '') + '</div>';
+  }
+
+  function cardHeaderHtml() {
+    var n = ++SEQ;
+    var h = '<div class="cd-card">' + cardHead(n, '型号与日期', '填写待检型号和现场检测日期。');
+    (def.header || []).forEach(function (f) {
+      var v = state.h[f.n] === undefined ? '' : state.h[f.n];
+      var type = f.type === 'date' ? 'date' : (f.type === 'number' ? 'number' : 'text');
+      h += '<div class="cd-field"><label>' + esc(f.label) + (f.req ? ' <i>*</i>' : '') + '</label>' +
+        '<input class="cd-in" type="' + type + '" data-h="' + esc(f.n) + '" value="' + esc(v) + '"' +
+        (f.placeholder ? ' placeholder="' + esc(f.placeholder) + '"' : '') +
+        (f.type === 'number' ? ' step="any"' : '') + '>' +
+        (f.suffix ? '<span class="cd-suffix">' + esc(f.suffix) + '</span>' : '') + '</div>';
+    });
+    return h + '</div>';
+  }
+
+  function cardVerdict(k, cur, attr) {
+    attr = attr || 'data-res';
+    return '<div class="cd-verdict">' + ['合格', '不合格', '不适用'].map(function (v) {
+      return '<button type="button" class="cd-vbtn' + (cur === v ? ' on' : '') + '" data-k="' + k + '" ' +
+        attr + '="' + v + '">' + v + '</button>';
+    }).join('') + '</div>';
+  }
+
+  function cardMeasureVerdict(k, cur) {
+    return '<div class="cd-verdict">' + ['合格', '不合格'].map(function (v) {
+      return '<button type="button" class="cd-vbtn' + (cur === v ? ' on' : '') + '" data-mres="' + v +
+        '" data-m="' + k + '">' + v + '</button>';
+    }).join('') + '</div>';
+  }
+
+  function cardInput(k, r, d) {
+    var mode = r.mode || 'plain';
+    if (mode === 'certs') {
+      return '<div class="cd-certs">' + (r.certs || []).map(function (c) {
+        return '<img src="' + esc(c.src) + '" alt="' + esc(c.label) + '" title="' + esc(c.label) + '">';
+      }).join('') + '</div>';
+    }
+    if (mode === 'fields') {
+      return '<div class="cd-fields">' + (r.fields || []).map(function (f) {
+        var v = (d.f || {})[f.n] || '';
+        return '<div><label>' + esc(f.label) + '</label><input class="cd-in" data-k="' + k + '" data-f="' +
+          esc(f.n) + '" value="' + esc(v) + '"></div>';
+      }).join('') + '</div>';
+    }
+    var chips = '';
+    if (mode === 'defects' || mode === 'choice') {
+      chips = '<div class="cd-chips">' + (r.options || []).map(function (o) {
+        var on = mode === 'defects' ? (d.opts || []).indexOf(o) >= 0 : d.v === o;
+        return '<button type="button" class="cd-chip' + (on ? ' on' : '') + '" data-k="' + k + '" data-opt="' +
+          esc(o) + '" data-mode="' + mode + '">' + esc(o) + '</button>';
+      }).join('') + '</div>';
+    }
+    return chips + '<input class="cd-in" data-k="' + k + '" data-v="1" value="' + esc(d.v || '') +
+      '" placeholder="填写检测结果">';
+  }
+
+  function cardCheckHtml(b, bi) {
+    var n = ++SEQ;
+    var rows = b.rows || [];
+    var needRows = rows.filter(function (r) { return !r.nores; });
+    var judged = rows.filter(function (r, ri) {
+      var d = state.r[bi + '-' + ri] || {};
+      return !r.nores && d.result;
+    }).length;
+    var allBtn = '<button type="button" class="cd-allpass" data-allpass="' + bi + '">全部判合格</button>';
+    var h = '<div class="cd-card">' +
+      '<div class="cd-head"><span class="cd-no">' + pad2(n) + '</span>' +
+      '<div class="cd-tt"><b>' + esc(b.title || '检验项目') + '</b>' +
+      (b.hint ? '<span>' + esc(b.hint) + '</span>' : '') + '</div>' +
+      '<div class="cd-tools">' + allBtn + '</div></div>' +
+      '<div class="cd-prog"><i style="width:' + Math.round(judged / Math.max(needRows.length, 1) * 100) +
+      '%"></i><em>已判 ' + judged + '/' + needRows.length + '</em></div>';
+    /* 按分组渲染：标识这类只填不判的组默认收起，省首屏空间 */
+    var groups = [];
+    rows.forEach(function (r, ri) {
+      var g = r.g || '';
+      var last = groups[groups.length - 1];
+      if (!last || last.g !== g) { groups.push({ g: g, idx: [] }); last = groups[groups.length - 1]; }
+      last.idx.push(ri);
+    });
+    state._g = state._g || {};
+    groups.forEach(function (grp) {
+      var gk = bi + '|' + grp.g;
+      var needJudgeInGrp = grp.idx.filter(function (ri) { return !rows[ri].nores; }).length;
+      var judgedInGrp = grp.idx.filter(function (ri) {
+        return !rows[ri].nores && (state.r[bi + '-' + ri] || {}).result;
+      }).length;
+      var gOpen = state._g[gk];
+      /* 默认展开：新单的检验结果被预置为「合格」，收起会让人看不到预置内容。
+         要收起由用户点组头自己收。 */
+      if (gOpen === undefined) gOpen = needJudgeInGrp > 0 || !grp.g;
+      if (grp.g) {
+        var filled = grp.idx.filter(function (ri) {
+          var dd = state.r[bi + '-' + ri] || {};
+          return !rows[ri].nores ? !!dd.result : !!dd.v;
+        }).length;
+        h += '<button type="button" class="cd-group' + (gOpen ? ' open' : '') + '" data-gtoggle="' + gk + '">' +
+          '<span class="cd-group-tt">' + esc(grp.g) + '</span>' +
+          '<span class="cd-group-n">' + grp.idx.length + ' 项 · 已填 ' + filled + '</span>' +
+          '<span class="cd-group-arw">▾</span></button>';
+      }
+      if (!gOpen) return;
+      grp.idx.forEach(function (ri) {
+      var r = rows[ri];
+      var k = bi + '-' + ri, d = state.r[k] || {};
+      var done = !r.nores && !!d.result;
+      var open = state._open && state._open[k];
+      /* 已判定且未手动展开 → 折成一行，省滚动 */
+      var cls = 'cd-item' + (done && !open ? ' done' : '');
+      h += '<div class="' + cls + '" data-item="' + k + '">';
+      if (done && !open) {
+        h += '<button type="button" class="cd-row" data-toggle="' + k + '">' +
+          '<span class="cd-row-tt">' + esc(r.item) + '</span>' +
+          (d.v ? '<span class="cd-row-v">' + esc(d.v) + '</span>' : '') +
+          '<span class="cd-tick ' + (d.result === '不合格' ? 'bad' : '') + '">' +
+          esc(d.result) + '</span></button>';
+      } else {
+        h += '<div class="cd-item-tt" data-toggle="' + k + '">' +
+          (r.g ? '<span class="cd-g">' + esc(r.g) + '</span>' : '') + esc(r.item) + '</div>' +
+          (r.req ? '<div class="cd-req">' + esc(r.req) + '</div>' : '') +
+          cardInput(k, r, d) +
+          (r.nores ? '' : cardVerdict(k, d.result));
+      }
+      h += '</div>';
+      });
+    });
+    return h + '</div>';
+  }
+
+  function cardMeasureHtml(b, bi) {
+    var n = ++SEQ;
+    var h = '<div class="cd-card">' + cardHead(n, b.title || '尺寸项目', b.hint, b.badge);
+    (b.rows || []).forEach(function (r, ri) {
+      var k = bi + '-' + ri, d = state.m[k] || { v: [] };
+      var cnt = Math.max(1, r.samples || 5);
+      h += '<div class="cd-item"><div class="cd-item-tt">' + esc(r.item) + '</div>' +
+        '<div class="cd-meas">';
+      for (var i = 0; i < cnt; i++) {
+        h += '<input class="cd-min" data-m="' + k + '" data-i="' + i + '" placeholder="实测" value="' +
+          esc((d.v || [])[i] || '') + '">';
+      }
+      h += '</div><div class="cd-mrow">' + cardMeasureVerdict(k, d.res) +
+        '<button type="button" class="cd-copy" data-copy="' + k + '" title="把第 1 个值填到其余">同值</button></div></div>';
+    });
+    return h + '</div>';
+  }
+
+  function cardConclusionHtml(b) {
+    var n = ++SEQ;
+    var h = '<div class="cd-card">' + cardHead(n, '结论与签字', '存在不合格项时，不得选择合格结论。') +
+      '<div class="cd-field"><label>结论 <i>*</i></label><div class="cd-pills">' +
+      (b.options || []).map(function (o) {
+        return '<label class="cd-pill' + (state.conclusion === o ? ' on' : '') + '">' +
+          '<input type="radio" name="cd-concl" data-concl="1" value="' + esc(o) + '"' +
+          (state.conclusion === o ? ' checked' : '') + '>' + esc(o) + '</label>';
+      }).join('') + '</div></div>';
+    if ((b.disposition || []).length) {
+      h += '<div class="cd-field"><label>不良处理</label><div class="cd-pills">' +
+        b.disposition.map(function (o) {
+          return '<label class="cd-pill' + (state.disposition === o ? ' on' : '') + '">' +
+            '<input type="radio" name="cd-disp" data-disp="1" value="' + esc(o) + '"' +
+            (state.disposition === o ? ' checked' : '') + '>' + esc(o) + '</label>';
+        }).join('') + '</div></div>';
+    }
+    var sx = (b.extras || []).filter(function (x) { return x.n === 'remark'; })[0];
+    h += '<div class="cd-field"><label>' + esc(sx ? sx.label : '备注') + '</label>' +
+      '<textarea class="cd-in cd-ta" data-remark="1">' + esc(state.remark || '') + '</textarea></div>';
+    return h + '</div>';
+  }
+
+  function cardSignHtml(b) {
+    var n = ++SEQ;
+    var h = '<div class="cd-card">' + cardHead(n, '签字确认', '');
+    (b.roles || []).forEach(function (r) {
+      var sg = state.sign[r.n] || {};
+      h += '<div class="cd-sign">' +
+        '<div class="cd-field"><label>' + esc(r.label) + '</label>' +
+        '<div class="cd-sign-row"><input class="cd-in" data-sign="' + esc(r.n) + '" placeholder="签字人姓名" value="' +
+        esc(sg.name || '') + '">' +
+        '<button type="button" class="cd-signbtn" data-pad="' + esc(r.n) + '">签名</button></div>' +
+        '<div class="cd-sign-tip">' + (sg.img ? '已签名' : '未签字（可不签）') + '</div>';
+      if (sg.img) h += '<img class="cd-sign-img" src="' + sg.img + '" alt="签名">';
+      h += '</div></div>';
+    });
+    return h + '</div>';
+  }
+
+  /* ---- 手写签名板 ---- */
+  var PAD = null;
+  function openPad(role) {
+    var def0 = (def.blocks || []).filter(function (b) { return b.type === 'sign'; })[0] || { roles: [] };
+    var label = ((def0.roles || []).filter(function (r) { return r.n === role; })[0] || {}).label || '签名';
+    PAD = { role: role };
+    var el = document.createElement('div');
+    el.className = 'cd-pad-mask';
+    el.innerHTML = '<div class="cd-pad"><div class="cd-pad-tt">' + esc(label) + ' · 手写签名</div>' +
+      '<canvas class="cd-canvas"></canvas>' +
+      '<div class="cd-pad-btns"><button type="button" class="cd-pbtn" data-padclear="1">重写</button>' +
+      '<button type="button" class="cd-pbtn primary" data-padok="1">确定</button>' +
+      '<button type="button" class="cd-pbtn" data-padcancel="1">取消</button></div></div>';
+    document.body.appendChild(el);
+    var cv = el.querySelector('canvas');
+    var w = cv.clientWidth || 320, hh = cv.clientHeight || 180;
+    cv.width = w * 2; cv.height = hh * 2;
+    var ctx = cv.getContext('2d');
+    ctx.scale(2, 2);
+    ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#1B3B6F';
+    var drawing = false, has = false;
+    function pos(e) {
+      var r = cv.getBoundingClientRect();
+      var p = e.touches ? e.touches[0] : e;
+      return { x: p.clientX - r.left, y: p.clientY - r.top };
+    }
+    function start(e) { e.preventDefault(); drawing = true; var p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); }
+    function move(e) {
+      if (!drawing) return; e.preventDefault();
+      var p = pos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); has = true;
+    }
+    function end(e) { drawing = false; }
+    cv.addEventListener('mousedown', start); cv.addEventListener('mousemove', move);
+    cv.addEventListener('mouseup', end); cv.addEventListener('mouseleave', end);
+    cv.addEventListener('touchstart', start, { passive: false });
+    cv.addEventListener('touchmove', move, { passive: false });
+    cv.addEventListener('touchend', end);
+    PAD.ctx = ctx; PAD.cv = cv; PAD.has = function () { return has; };
+    PAD.clear = function () { ctx.clearRect(0, 0, cv.width, cv.height); has = false; };
+  }
+
+  function closePad() {
+    var m = document.querySelector('.cd-pad-mask');
+    if (m) m.remove();
+    PAD = null;
+  }
+
+  function photosHtml(b) {
+    return '<div class="tp-card"><div class="tp-sec">现场照片</div><div class="tp-photos">' +
+      (b.slots || []).map(function (p) {
+        var arr = state.photos[p.n] || [];
+        return '<div class="tp-photo"><div class="tp-photo-head"><span>' + esc(p.label) + (p.req ? ' <i>*</i>' : '') +
+          '</span><span style="color:#94A3B8">' + arr.length + ' 张</span></div><div class="tp-photo-body">' +
+          arr.map(function (x, i) {
+            return '<div class="tp-thumb"><img src="' + esc(x.url) + '" alt=""><button type="button" data-del-photo="' + esc(p.n) + '" data-i="' + i + '">×</button></div>';
+          }).join('') +
+          '<button type="button" class="tp-up" data-up="' + esc(p.n) + '">＋ 照片</button>' +
+          '<input class="tp-file" type="file" accept="image/*" data-file="' + esc(p.n) + '"></div></div>';
+      }).join('') + '</div></div>';
+  }
+
+  function bodyHtml() {
+    if (!def) return pickerHtml();
+    var h = '';
+    var CARD = def.layout === 'card';
+    SEQ = 0;
+    if (CARD) {
+      /* 卡片版式：01 型号与日期 → 02 检验项目 → 03 尺寸项目 → 04 结论 → 05 签字 */
+      h += cardHeaderHtml();
+      (def.blocks || []).forEach(function (b, bi) {
+        if (b.type === 'check') h += cardCheckHtml(b, bi);
+        else if (b.type === 'measure') h += cardMeasureHtml(b, bi);
+        else if (b.type === 'conclusion') h += cardConclusionHtml(b);
+        else if (b.type === 'sign') h += cardSignHtml(b);
+        else if (b.type === 'ref') h += refHtml(b);
+        else if (b.type === 'photos') h += photosHtml(b);
+      });
+      return h;
+    }
+    if (def.header && def.header.length) h += headerHtml();
+    (def.blocks || []).forEach(function (b, bi) {
+      if (b.type === 'check') h += checkHtml(b, bi);
+      else if (b.type === 'measure') h += measureHtml(b, bi);
+      else if (b.type === 'ref') h += refHtml(b);
+      else if (b.type === 'conclusion') h += conclusionHtml(b);
+      else if (b.type === 'sign') h += signHtml(b);
+      else if (b.type === 'photos') h += photosHtml(b);
+    });
+    return h;
+  }
+
+  function render() {
+    /* 点判定按钮会重建 DOM：记住滚动位置，避免手机端每次回顶部 */
+    var sy = window.scrollY || document.documentElement.scrollTop || 0;
+    document.body.className = (def && def.layout === 'card') ? 'cd-mode' : '';
+    document.body.innerHTML = '<div class="tp-wrap">' + topHtml() + '<div id="tp-body">' + bodyHtml() + '</div>' +
+      '<div class="tp-msg" id="tp-msg"></div></div>';
+    if (sy) window.scrollTo(0, sy);
+  }
+
+  function msg(t, cls) {
+    var el = document.getElementById('tp-msg');
+    if (el) { el.textContent = t; el.className = 'tp-msg ' + (cls || ''); }
+  }
+
+  function scheduleProductLookup(key) {
+    if (!key) return;
+    clearTimeout(productTimer);
+    productTimer = setTimeout(function () {
+      QMS.api.get('/api/product_info', { key: key }).then(function (r) {
+        var p = r && r.data ? r.data : r;
+        if (!p) return;
+        var changed = 0;
+        function setHeader(name, val) {
+          if (!val) return;
+          var f = (def.header || []).filter(function (x) { return x.n === name; })[0];
+          if (!f || state.h[name]) return;
+          state.h[name] = val; changed++;
+        }
+        function eachRow(fn) {
+          (def.blocks || []).forEach(function (b, bi) {
+            if (b.type !== 'check') return;
+            (b.rows || []).forEach(function (x, ri) { fn(x, bi + '-' + ri); });
+          });
+        }
+        function setText(item, val) {
+          if (!val) return;
+          eachRow(function (x, k) {
+            if (x.item !== item || x.mode !== 'text') return;
+            var d = state.r[k] || (state.r[k] = {});
+            if (!d.v) { d.v = val; changed++; }
+          });
+        }
+        if (p.material_name) {
+          eachRow(function (x, k) {
+            if (x.item !== '原料名称') return;
+            if (x.mode === 'fields') {
+              var d = state.r[k] || (state.r[k] = { f: {} });
+              d.f = d.f || {};
+              if (!d.f.material) { d.f.material = p.material_name; changed++; }
+            } else if (x.mode === 'text') {
+              var t = state.r[k] || (state.r[k] = {});
+              if (!t.v) { t.v = p.material_name; changed++; }
+            }
+          });
+        }
+        if (p.color) {
+          eachRow(function (x, k) {
+            if (x.mode !== 'fields' || !(x.fields || []).some(function (f) { return f.n === 'color'; })) return;
+            var d = state.r[k] || (state.r[k] = { f: {} });
+            d.f = d.f || {};
+            if (!d.f.color) { d.f.color = p.color; changed++; }
+          });
+          setText('颜色', p.color);
+        }
+        setText('灵天型号', p.lingtian_model);
+        setText('客户LOGO型号', p.customer_model);
+        setText('客户 / LOGO型号', p.customer_model);
+        setText('客户/LOGO型号', p.customer_model);
+        setText('认证号', p.cert_no);
+        setText('单件净重', p.net_weight);
+        setText('产地', p.origin);
+        setText('纸箱规格', p.carton_spec);
+        setText('装率', p.pack_rate);
+        setText('认证标识', p.cert_mark);
+        if (M === 'oqc') {
+          var hf = (def.header || []).filter(function (x) { return x.n === 'product_model'; })[0];
+          var keyIsProductCode = (key === p.code || key === p.lingtian_model);
+          if (hf && keyIsProductCode && p.name &&
+              (!state.h.product_model || state.h.product_model === key)) {
+            state.h.product_model = p.name; changed++;
+          }
+          var pf = (def.header || []).filter(function (x) { return x.n === 'per_qty'; })[0];
+          if (pf && !state.h.per_qty && p.pack_rate) {
+            var num = String(p.pack_rate).match(/\d+(?:\.\d+)?/);
+            if (num) { state.h.per_qty = num[0]; changed++; }
+          }
+        }
+        if (changed) {
+          render();
+          msg('已按产品档案带出：' + (p.code || '') + ' ' + (p.name || '') + '（只填空白项）');
+        }
+      });
+    }, 450);
+  }
+
+  function save() {
+    if (!def || busy) return Promise.reject(new Error('请先选择模板'));
+    busy = true; msg('保存中…');
+    var snapshot = JSON.parse(JSON.stringify(state));
+    delete snapshot._open;          // 折叠状态是纯前端临时态，不入库
+    delete snapshot._g;
+    var payload = { tpl_key: def.key, tpl_json: JSON.stringify(snapshot) };
+    if (ID) payload.id = rid();
+    return QMS.api.post('/api/tpl_save', payload, { m: M }).then(function (j) {
+      var d = j.data || {};
+      ID = String(d.id || ID || '');
+      if (!row) row = {};
+      row.id = d.id; row.code = d.code; row.status = d.status; row.tpl_key = d.tpl_key;
+      busy = false;
+      try { history.replaceState(null, '', '/tplform?m=' + M + '&id=' + ID); } catch (e) {}
+      render();
+      msg('已保存 ' + (d.code || ''), 'ok');
+      return d;
+    }).catch(function (e) { msg(e.message || '保存失败', 'err'); throw e; }).then(function (d) {
+      busy = false; return d;
+    }, function (e) { busy = false; throw e; });
+  }
+
+  function submit() {
+    save().then(function () {
+      busy = true; msg('提交中…');
+      return QMS.api.post('/api/action', { id: rid(), action: 'submit' }, { m: M });
+    }).then(function () {
+      return QMS.api.get('/api/row', { m: M, id: ID });
+    }).then(function (r) {
+      row = r;
+      busy = false;
+      render();
+      msg('已提交，当前状态：' + (r.status || ''), 'ok');
+    }).catch(function (e) { busy = false; msg(e.message || '提交失败', 'err'); });
+  }
+
+  function print() {
+    var go = function () { window.open('/tplprint?m=' + M + '&id=' + ID, '_blank'); };
+    if (!ID) { save().then(go).catch(function () {}); } else { go(); }
+  }
+
+  function closeRow() {
+    if (!ID) return;
+    if (!window.confirm('确认关闭这张单？')) return;
+    busy = true;
+    QMS.api.post('/api/action', { id: rid(), action: 'close' }, { m: M }).then(function () {
+      return QMS.api.get('/api/row', { m: M, id: ID });
+    }).then(function (r) {
+      row = r; busy = false; render(); msg('已关闭', 'ok');
+    }).catch(function (e) { busy = false; msg(e.message || '关闭失败', 'err'); });
+  }
+
+  function compress(file) {
+    return new Promise(function (resolve) {
+      if (!/^image\//.test(file.type)) { resolve(file); return; }
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () {
+        var max = 1600, w = img.width, h = img.height;
+        if (Math.max(w, h) > max) { var k = max / Math.max(w, h); w = Math.round(w * k); h = Math.round(h * k); }
+        var cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+        cv.getContext('2d').drawImage(img, 0, 0, w, h);
+        URL.revokeObjectURL(url);
+        cv.toBlob(function (b) { resolve(b || file); }, 'image/jpeg', 0.82);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); resolve(file); };
+      img.src = url;
+    });
+  }
+
+  function upload(slot, file) {
+    msg('上传照片…');
+    compress(file).then(function (blob) {
+      var fd = new FormData();
+      fd.append('file', blob, (file.name || 'photo.jpg').replace(/\.(heic|HEIC|png|PNG)$/, '.jpg'));
+      return fetch('/api/upload?m=' + encodeURIComponent(M) + '&id=0', { method: 'POST', body: fd })
+        .then(function (r) { return r.json(); });
+    }).then(function (j) {
+      if (!j.ok) throw new Error(j.msg || '上传失败');
+      if (!state.photos[slot]) state.photos[slot] = [];
+      state.photos[slot].push({ id: j.data.id, url: j.data.url, name: j.data.name });
+      render();
+      msg('照片已加入，记得保存', 'ok');
+    }).catch(function (e) { msg(e.message || '上传失败', 'err'); });
+  }
+
+  document.addEventListener('click', function (e) {
+    var t = e.target.closest('[data-pick],[data-act],[data-res],[data-opt],[data-del-photo],[data-up],' +
+      '[data-mres],[data-pad],[data-padok],[data-padclear],[data-padcancel],' +
+      '[data-allpass],[data-toggle],[data-copy],[data-gtoggle]');
+    if (!t) return;
+    if (t.dataset.gtoggle) {
+      state._g = state._g || {};
+      state._g[t.dataset.gtoggle] = !state._g[t.dataset.gtoggle];
+      render(); return;
+    }
+    if (t.dataset.allpass !== undefined) {
+      /* 一键全合格：只填还没判定的，不覆盖已填内容 */
+      var bi0 = parseInt(t.dataset.allpass, 10);
+      var blk0 = (def.blocks || [])[bi0] || {};
+      (blk0.rows || []).forEach(function (r, ri) {
+        if (r.nores) return;
+        var kk = bi0 + '-' + ri;
+        if (!state.r[kk]) state.r[kk] = {};
+        if (!state.r[kk].result) state.r[kk].result = '合格';
+      });
+      render(); return;
+    }
+    if (t.dataset.toggle) {
+      /* 已判定的项才允许折叠 */
+      var tk = t.dataset.toggle;
+      var td = state.r[tk] || {};
+      if (!td.result) return;
+      state._open = state._open || {};
+      state._open[tk] = !state._open[tk];
+      render(); return;
+    }
+    if (t.dataset.copy) {
+      var ck = t.dataset.copy;
+      var cd = state.m[ck] || (state.m[ck] = { v: [] });
+      var first = (cd.v || [])[0];
+      if (first === undefined || first === '') { msg('先填第 1 个实测值', 'warn'); return; }
+      var cnt = (document.querySelectorAll('.cd-min[data-m="' + ck + '"]') || []).length;
+      for (var ci = 1; ci < cnt; ci++) cd.v[ci] = first;
+      render(); return;
+    }
+    if (t.dataset.padcancel) { closePad(); return; }
+    if (t.dataset.padclear) { if (PAD) PAD.clear(); return; }
+    if (t.dataset.padok) {
+      if (!PAD) return;
+      var role = PAD.role, img = PAD.has() ? PAD.cv.toDataURL('image/png') : '';
+      state.sign[role] = state.sign[role] || {};
+      state.sign[role].img = img;
+      closePad(); render(); return;
+    }
+    if (t.dataset.pad) { openPad(t.dataset.pad); return; }
+    if (t.dataset.mres) {
+      var mk = t.dataset.m;
+      if (!state.m[mk]) state.m[mk] = { v: [] };
+      state.m[mk].res = t.dataset.mres; render(); return;
+    }
+    if (t.dataset.pick) { choose(t.dataset.pick); return; }
+    if (t.dataset.up) {
+      var inp = document.querySelector('[data-file="' + t.dataset.up + '"]');
+      if (inp) inp.click();
+      return;
+    }
+    if (t.dataset.delPhoto) {
+      var slot = t.dataset.delPhoto, i = parseInt(t.dataset.i, 10);
+      state.photos[slot].splice(i, 1); render(); return;
+    }
+    if (t.dataset.act) {
+      if (t.dataset.act === 'save') save();
+      else if (t.dataset.act === 'submit') submit();
+      else if (t.dataset.act === 'close') closeRow();
+      else if (t.dataset.act === 'print') print();
+      return;
+    }
+    if (t.dataset.res) {
+      var k = t.dataset.k;
+      if (!state.r[k]) state.r[k] = {};
+      state.r[k].result = t.dataset.res; render(); return;
+    }
+    if (t.dataset.opt) {
+      var k2 = t.dataset.k, opt = t.dataset.opt, data = state.r[k2] || (state.r[k2] = { opts: [] });
+      if (t.dataset.mode === 'choice') data.v = (data.v === opt ? '' : opt);
+      else {
+        data.opts = data.opts || [];
+        var idx = data.opts.indexOf(opt);
+        if (idx >= 0) data.opts.splice(idx, 1); else data.opts.push(opt);
+      }
+      render(); return;
+    }
+  });
+
+  document.addEventListener('input', function (e) {
+    var t = e.target;
+    if (t.dataset.h) state.h[t.dataset.h] = t.value;
+    else if (t.dataset.m !== undefined && t.dataset.i !== undefined) {
+      var key = t.dataset.m;
+      if (!state.m[key]) state.m[key] = { v: [] };
+      state.m[key].v[parseInt(t.dataset.i, 10)] = t.value;
+    } else if (t.dataset.k && t.dataset.v) {
+      state.r[t.dataset.k] = state.r[t.dataset.k] || {};
+      state.r[t.dataset.k].v = t.value;
+    } else if (t.dataset.k && t.dataset.f) {
+      state.r[t.dataset.k] = state.r[t.dataset.k] || { f: {} };
+      state.r[t.dataset.k].f = state.r[t.dataset.k].f || {};
+      state.r[t.dataset.k].f[t.dataset.f] = t.value;
+    } else if (t.dataset.k && t.dataset.note) {
+      state.r[t.dataset.k] = state.r[t.dataset.k] || {};
+      state.r[t.dataset.k].note = t.value;
+    } else if (t.dataset.extra) {
+      state.extra[t.dataset.extra] = t.value;
+    } else if (t.dataset.remark) {
+      state.remark = t.value;
+    } else if (t.dataset.sign) {
+      var n = t.dataset.sign;
+      if (!state.sign[n]) state.sign[n] = {};
+      if (t.dataset.sdate) state.sign[n].date = t.value;
+      else state.sign[n].name = t.value;
+    }
+    var pk0 = '';
+    if (t.dataset.h === 'product_model') pk0 = (t.value || '').trim();
+    else if (t.dataset.item && ['灵天型号', '客户LOGO型号', '客户 / LOGO型号', '客户/LOGO型号'].indexOf(t.dataset.item) >= 0) {
+      pk0 = (t.value || '').trim();
+    }
+    if (pk0 && def) scheduleProductLookup(pk0);
+  });
+
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (t.dataset.concl) state.conclusion = t.value;
+    else if (t.dataset.disp) state.disposition = t.value;
+    else if (t.dataset.file) {
+      var f = t.files && t.files[0];
+      if (f) upload(t.dataset.file, f);
+      t.value = '';
+    } else if (t.dataset.h) state.h[t.dataset.h] = t.value;
+    var pk = '';
+    if (t.dataset.h === 'product_model') pk = (t.value || '').trim();
+    else if (t.dataset.item && ['灵天型号', '客户LOGO型号', '客户 / LOGO型号', '客户/LOGO型号'].indexOf(t.dataset.item) >= 0) {
+      pk = (t.value || '').trim();
+    }
+    if (pk && def) scheduleProductLookup(pk);
+  });
+
+  load();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+# 业务数据（真实单据、附件、签名图，绝不入库）
+data/
+backup/
+logs/
+
+# 打包产物与内置运行时（体积大、可重建）
+dist/
+runtime/
+
+# 第三方库（用 requirements.txt 安装）
+vendor/
+
+# 文档里的截图，只保留说明文字
+docs/**/*.png
+docs/**/*.jpg
+docs/**/*.jpeg
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

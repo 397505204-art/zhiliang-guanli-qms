@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>打印 · 质量管理 QMS</title>
+<link rel="stylesheet" href="/assets/app.css">
+<style>
+  body { background: #E9EDF3; }
+  .no-print { text-align: center; margin: 14px 0; }
+  .flowline { margin: 8px 0 4px; padding: 6px 10px; background: #F2F6FC; border: 1px solid #DCE6F5;
+    border-radius: 4px; font-size: 12px; color: #1B3B6F; }
+  /* 打印：去掉按钮栏与灰底，按 A4 纵向出纸 */
+  @media print {
+    body { background: #fff; }
+    .no-print { display: none !important; }
+    .print-page { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; border: 0; }
+    @page { size: A4 portrait; margin: 9mm 8mm; }
+    .grid th, .grid td { page-break-inside: avoid; }
+    thead { display: table-header-group; }
+  }
+</style>
+</head>
+<body>
+<script src="/assets/app.js"></script>
+<script>
+(function () {
+  var M = QMS.q('m') || 'iqc';
+  var ID = QMS.q('id');
+  var meta = null, row = null, company = '', flow = null, atts = [], tpl = null;
+
+  Promise.all([
+    QMS.api.get('/api/meta', { m: M }),
+    ID ? QMS.api.get('/api/row', { m: M, id: ID }) : Promise.resolve(null),
+    QMS.api.get('/api/settings'),
+    QMS.api.get('/api/nav'),
+    ID ? QMS.api.get('/api/detail', { m: M, id: ID }).catch(function () { return null; }) : Promise.resolve(null),
+    QMS.api.get('/api/print_cfg', { m: M }).catch(function () { return null; })
+  ]).then(function (r) {
+    meta = r[0]; row = r[1]; company = (r[2] && r[2].company_name) || '';
+    flow = (r[4] && r[4].flow) || null;
+    atts = (r[4] && r[4].attachments) || [];
+    tpl = r[5] || null;
+    render();
+  }).catch(function (e) {
+    document.body.innerHTML = '<div class="card" style="margin:20px"><div class="empty"><p>' +
+      QMS.esc(e.message) + '</p></div></div>';
+  });
+
+  function render() {
+    if (!row) return;
+    /* P4 打印模板合并：有模板 → 标题/字段/明细列/签核角色/页脚 全按模板；无模板 → 默认版式 */
+    var tplFields = null, tplItemCols = null, signRoles = ['inspector', 'date'];
+    var hideG = meta.hide_groups || [];
+    if (tpl) {
+      tplFields = tpl.fields || [];
+      tplItemCols = tpl.item_cols || [];
+      if (tpl.sign_roles && tpl.sign_roles.length) signRoles = tpl.sign_roles;
+    }
+    var heads = [];
+    var groups = {};
+    var HIDE_FIELDS = ['tpl_key', 'tpl_json'];   // 模板内部字段不上纸
+    meta.fields.forEach(function (f) {
+      if (f.t === 'attach') return;
+      if (HIDE_FIELDS.indexOf(f.n) >= 0) return;
+      if (hideG.indexOf(f.g) >= 0) return;
+      if (tplFields && tplFields.indexOf(f.n) < 0) return;
+      if (!groups[f.g]) { groups[f.g] = []; heads.push(f.g); }
+      groups[f.g].push(f);
+    });
+
+    var h = '<div class="no-print"><button class="btn primary" onclick="window.print()">打印 / 另存为 PDF</button> ' +
+      '<a class="btn" href="/form?m=' + M + '&id=' + ID + '">返回单据</a> ' +
+      '<label class="btn" style="cursor:pointer"><input type="checkbox" id="flow-toggle" checked style="margin-right:5px">打印流程状态</label></div>';
+    h += '<div class="print-page" id="pp">';
+    h += '<h1>' + QMS.esc(company) + '</h1>';
+    h += '<div class="meta">' + QMS.esc(tpl ? (tpl.title || meta.label) : meta.label) + '　编号：' + QMS.esc(row.code || '') + '</div>';
+    if (flow && flow.length) {
+      var cur = flow.filter(function (n) { return n.state === 'current'; })[0];
+      var doneN = flow.filter(function (n) { return n.state === 'done'; }).length;
+      var curLbl = cur ? cur.label : (flow[flow.length - 1].label);
+      h += '<div class="flowline" data-flow="1">流程状态：当前节点 <b>' + QMS.esc(curLbl) +
+        '</b>　已完成 ' + doneN + '/' + flow.length + '</div>';
+    }
+
+    heads.forEach(function (g) {
+      h += '<div style="font-weight:700;margin:14px 0 6px;color:#1B3B6F;border-left:3px solid #2B6CB0;padding-left:8px">' + QMS.esc(g) + '</div>';
+      h += '<table class="grid"><tbody>';
+      var arr = groups[g];
+      for (var i = 0; i < arr.length; i += 2) {
+        h += '<tr>';
+        [arr[i], arr[i + 1]].forEach(function (f) {
+          if (!f) { h += '<td style="width:100px;background:#F8FAFC"></td><td></td>'; return; }
+          var v = row[f.n];
+          if (f.t === 'ref' && row[f.n + '__text']) v = row[f.n + '__text'];
+          h += '<td style="width:110px;background:#F8FAFC;color:#6B7280">' + QMS.esc(f.l) + '</td>' +
+            '<td>' + QMS.esc(v === null || v === undefined ? '' : v) + '</td>';
+        });
+        h += '</tr>';
+      }
+      h += '</tbody></table>';
+    });
+
+    if (row._items && row._items.length) {
+      h += '<div style="font-weight:700;margin:16px 0 6px;color:#1B3B6F;border-left:3px solid #2B6CB0;padding-left:8px">' +
+        QMS.esc((meta.children && meta.children.label) || '明细') + '</div>';
+      var cfAll = (meta.children && meta.children.fields) || [];
+      var cf = tplItemCols ? cfAll.filter(function (f) { return tplItemCols.indexOf(f.n) >= 0; }) : cfAll;
+      cf = cf.filter(function (f) { return f.t !== 'attach'; });
+      h += '<table class="grid"><thead><tr>' + cf.map(function (f) {
+        return '<th>' + QMS.esc(f.l) + '</th>';
+      }).join('') + '</tr></thead><tbody>';
+      row._items.forEach(function (it) {
+        h += '<tr>' + cf.map(function (f) {
+          var v = it[f.n];
+          return '<td>' + QMS.esc(v === null || v === undefined ? '' : v) + '</td>';
+        }).join('') + '</tr>';
+      });
+      h += '</tbody></table>';
+    }
+
+    var roleVals = { inspector: '检验员：' + QMS.esc(row.inspector || row.owner || ''),
+      approver: '主管审批：' + QMS.esc(row.approver || ''),
+      date: '日期：' + QMS.esc(row.approve_date || row.inspect_date || row.handle_date || ''),
+      sign: '签名：' };
+    h += '<div class="sign-row">' + signRoles.map(function (k) {
+      return '<span>' + (roleVals[k] || '') + '</span>';
+    }).join('') + '</div>';
+    var signs = atts.filter(function (a) { return (a.name || '').indexOf('签名_') === 0; });
+    if (signs.length && signRoles.indexOf('sign') >= 0) {
+      var sg = signs[signs.length - 1];
+      h += '<div style="margin-top:8px;font-size:12px;color:#374151">签名：' +
+        '<img src="' + QMS.esc(sg.url) + '" alt="签名" style="max-height:70px;max-width:220px;vertical-align:middle;' +
+        'border:1px solid #E5E7EB;border-radius:4px;background:#fff;padding:2px"> ' +
+        '<span style="color:#9CA3AF">（' + QMS.esc((sg.name || '').replace(/^签名_/, '').replace(/\.png$/, '')) + '）</span></div>';
+    }
+    h += '<div style="margin-top:10px;color:#9CA3AF;font-size:11px;text-align:right">' +
+      QMS.esc(tpl && tpl.footer ? tpl.footer : '本单据由质量管理工作台生成') +
+      '　' + QMS.esc(row.created_at || '') + '</div>';
+    h += '</div>';
+    document.body.insertAdjacentHTML('beforeend', h);
+    var tg = document.getElementById('flow-toggle');
+    if (tg) tg.onchange = function () {
+      var fl = document.querySelector('.flowline');
+      if (fl) fl.style.display = tg.checked ? '' : 'none';
+    };
+  }
+})();
+</script>
+</body>
+</html>

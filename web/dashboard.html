@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>看板 · 质量管理 QMS</title>
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/assets/ui.css">
+<link rel="stylesheet" href="/assets/theme.css">
+</head>
+<body>
+<script src="/assets/echarts.min.js"></script>
+<script src="/assets/app.js"></script>
+<script src="/assets/ui.js"></script>
+<script>
+(function () {
+  var M = QMS.q('m') || 'overview';
+  var rng = '12m';
+  var root = null;
+
+  var TITLES = {
+    overview: '统计分析', feedback: '质量反馈统计', iqc: 'IQC来料质量统计',
+    pqc: 'IPQC工序质量统计', fqc: 'FQC成品质量统计', oqc: 'OQC货品质量统计', stock: '库存质量统计'
+  };
+
+  QMS.page('看板', '看板').then(function (c) {
+    root = c;
+    root.innerHTML = '<div class="page-title">' + (TITLES[M] || '看板') + '</div>' +
+      '<div class="card"><div class="empty"><p>正在统计…</p></div></div>';
+    load();
+  });
+
+  function load() {
+    root.innerHTML = '<div class="page-title">' + QMS.esc(TITLES[M] || '看板') +
+      '<span class="sub">口径：不良率=不良数÷样本量；批次合格率=合格批次÷检验批次</span></div>' +
+      '<div class="card" style="display:flex;gap:8px;align-items:center;padding:10px 16px">' +
+      '<span style="color:#6B7280">时间范围</span>' +
+      '<select id="rng" style="height:30px;border:1px solid #E5E7EB;border-radius:6px;padding:0 8px">' +
+      '<option value="6m">近 6 月</option><option value="12m" selected>近 12 月</option>' +
+      '<option value="year">本年</option><option value="all">全部</option></select>' +
+      '<span class="spacer" style="flex:1"></span>' +
+      '<a class="btn sm" href="/list?m=' + (M === 'overview' ? 'd8' : M) + '">查看明细列表</a></div>' +
+      '<div id="board"></div>';
+    document.getElementById('rng').onchange = function () {
+      rng = this.value;
+      load();
+    };
+    QMS.api.get('/api/dash_cfg', { scope: M }).then(function (cfg) {
+      if (cfg && cfg.length) return renderCfg(cfg);
+      return QMS.api.get('/api/kpi', { m: M, range: rng }).then(render);
+    }).catch(function (e) {
+      document.getElementById('board').innerHTML =
+        '<div class="card"><div class="empty"><p>统计失败：' + QMS.esc(e.message) + '</p></div></div>';
+    });
+  }
+
+  /* P4：按看板配置渲染（组件 = 预置指标，逐个 /api/metric 取数） */
+  function renderCfg(layout) {
+    var box = document.getElementById('board');
+    var cells = layout.map(function (c, i) {
+      var span = c.w >= 3 ? '3' : (c.w === 2 ? '2' : '1');
+      return '<div class="card" style="grid-column:span ' + span + ';min-width:0">' +
+        '<div class="card-h"><div class="t">' + QMS.esc(c.title) + '</div>' +
+        '<div class="sub">' + QMS.esc(c.metric) + '</div></div>' +
+        '<div class="cmp-body" data-i="' + i + '"><div class="empty" style="padding:22px"><p>加载中…</p></div></div></div>';
+    });
+    box.innerHTML = '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px">' + cells.join('') + '</div>' +
+      '<div style="margin-top:12px;color:#9CA3AF;font-size:12px">本看板为自定义配置版式，' +
+      '<a href="/settings/dash" style="color:#2B6CB0">去调整 →</a></div>';
+    layout.forEach(function (c, i) {
+      var body = box.querySelector('.cmp-body[data-i="' + i + '"]');
+      QMS.api.get('/api/metric', { key: c.metric, rng: rng, mod: M }).then(function (d) {
+        drawComp(body, c, d);
+      }).catch(function (e) {
+        body.innerHTML = '<div class="empty" style="padding:22px"><p>' + QMS.esc(e.message) + '</p></div>';
+      });
+    });
+  }
+
+  function drawComp(body, c, d) {
+    if (c.type === 'kpi') {
+      body.innerHTML = '<div class="kpi" style="cursor:default;box-shadow:none"><div class="bar"></div>' +
+        '<div class="lbl">' + QMS.esc(c.title) + '</div>' +
+        '<div class="val">' + (d.value === null || d.value === undefined ? '—' : d.value) +
+        '<small>' + QMS.esc(d.unit || '') + '</small></div></div>';
+    } else if (c.type === 'progress') {
+      var v = d.value === null || d.value === undefined ? 0 : Math.max(0, Math.min(100, d.value));
+      body.innerHTML = '<div style="padding:18px 6px"><div style="font-size:20px;font-weight:700;color:#1B3B6F">' +
+        v + '<small style="font-size:12px;color:#6B7280">%</small></div>' +
+        '<div style="height:10px;background:#EEF1F5;border-radius:6px;margin-top:10px;overflow:hidden">' +
+        '<div style="height:100%;width:' + v + '%;background:#1FA97A;border-radius:6px"></div></div></div>';
+    } else if (c.type === 'line') {
+      var dom = document.createElement('div');
+      dom.className = 'chart';
+      body.innerHTML = '';
+      body.appendChild(dom);
+      QMS.chart.line(dom, d.x || [], d.series || [], { gap: true });
+    } else if (c.type === 'bar') {
+      var dom2 = document.createElement('div');
+      dom2.className = 'chart sm';
+      body.innerHTML = '';
+      body.appendChild(dom2);
+      QMS.chart.bar(dom2, d.data || [], d.name || c.title);
+    } else if (c.type === 'pie') {
+      var dom3 = document.createElement('div');
+      dom3.className = 'chart sm';
+      body.innerHTML = '';
+      body.appendChild(dom3);
+      QMS.chart.pie(dom3, d.data || [], d.name || c.title);
+    } else if (c.type === 'table') {
+      var cols = (d.columns || []).map(function (col) {
+        return {
+          key: col.key, label: col.label,
+          render: function (r) {
+            var v = r[col.key];
+            if (['status', 'result', 'severity', 'is_valid'].indexOf(col.key) >= 0) return QMS.pill(v);
+            if (v === null || v === undefined || v === '') return '—';
+            return QMS.esc(v);
+          }
+        };
+      });
+      body.innerHTML = '';
+      body.appendChild(QMS.table({ columns: cols, rows: d.rows || [], emptyText: '暂无数据' }));
+    }
+  }
+
+  function render(d) {
+    var box = document.getElementById('board');
+    var h = '<div class="kpis" style="grid-template-columns:repeat(6,1fr);margin-bottom:16px">';
+    d.kpis.forEach(function (k, i) {
+      h += '<div class="kpi ' + ['', 'g', 'o', 'r', '', 'g'][i % 6] + '" style="cursor:default">' +
+        '<div class="bar"></div><div class="lbl">' + QMS.esc(k.label) + '</div>' +
+        '<div class="val">' + (k.value === null || k.value === undefined ? '—' : k.value) +
+        '<small>' + QMS.esc(k.unit) + '</small></div></div>';
+    });
+    h += '</div>';
+
+    h += '<div class="two">';
+    h += '<div class="card"><div class="card-h"><div class="t">月度趋势</div><div class="sub">柱：数量　线：对比</div></div>' +
+      '<div id="c1" class="chart"></div></div>';
+    if (d.pie) {
+      h += '<div class="card"><div class="card-h"><div class="t">' + QMS.esc(d.pie.name) + '</div>' +
+        '<div class="sub">占比</div></div><div id="c2" class="chart"></div></div>';
+    }
+    h += '</div>';
+
+    h += '<div class="two">';
+    if (d.bar) {
+      h += '<div class="card"><div class="card-h"><div class="t">' + QMS.esc(d.bar.name) + '</div></div>' +
+        '<div id="c3" class="chart sm"></div></div>';
+    }
+    if (d.bar2) {
+      h += '<div class="card"><div class="card-h"><div class="t">' + QMS.esc(d.bar2.name) + '</div></div>' +
+        '<div id="c4" class="chart sm"></div></div>';
+    } else if (d.trend2) {
+      h += '<div class="card"><div class="card-h"><div class="t">不良率趋势</div></div>' +
+        '<div id="c4" class="chart sm"></div></div>';
+    }
+    h += '</div>';
+
+    h += '<div class="card"><div class="card-h"><div class="t">明细数据</div>' +
+      '<div class="sub">与上方数字同源，可直接下钻</div></div><div id="detail"></div></div>';
+    box.innerHTML = h;
+
+    var t = d.trend;
+    if (t && t.x.length) {
+      QMS.chart.line(document.getElementById('c1'), t.x, t.series, { gap: true });
+    } else {
+      document.getElementById('c1').innerHTML = QMS.emptyHtml('暂无数据');
+    }
+    if (d.pie && d.pie.data.length) {
+      QMS.chart.pie(document.getElementById('c2'), d.pie.data, d.pie.name);
+    } else if (document.getElementById('c2')) {
+      document.getElementById('c2').innerHTML = QMS.emptyHtml('暂无数据');
+    }
+    if (d.bar && document.getElementById('c3')) {
+      if (d.bar.data.length) QMS.chart.bar(document.getElementById('c3'), d.bar.data, d.bar.name);
+      else document.getElementById('c3').innerHTML = QMS.emptyHtml('暂无数据');
+    }
+    if (d.bar2 && document.getElementById('c4')) {
+      if (d.bar2.data.length) QMS.chart.bar(document.getElementById('c4'), d.bar2.data, d.bar2.name);
+      else document.getElementById('c4').innerHTML = QMS.emptyHtml('暂无数据');
+    } else if (d.trend2 && document.getElementById('c4')) {
+      QMS.chart.line(document.getElementById('c4'), d.trend2.x, d.trend2.series);
+    }
+
+    var det = document.getElementById('detail');
+    var cols = (d.detail.columns || []).map(function (c) {
+      return {
+        key: c.key, label: c.label,
+        render: function (r) {
+          var v = r[c.key];
+          if (['status', 'result', 'severity', 'is_valid'].indexOf(c.key) >= 0) return QMS.pill(v);
+          if (v === null || v === undefined || v === '') return '—';
+          return QMS.esc(v);
+        }
+      };
+    });
+    cols.push({
+      key: '_op', label: '操作', width: '80px', render: function (r) {
+        return '<a class="btn sm" href="/form?m=' + (d.detail.module || M) + '&id=' + r.id + '">查看</a>';
+      }
+    });
+    det.appendChild(QMS.table({
+      columns: cols, rows: d.detail.rows || [], emptyText: '所选范围内暂无数据，换个时间范围试试'
+    }));
+  }
+})();
+</script>
+</body>
+</html>

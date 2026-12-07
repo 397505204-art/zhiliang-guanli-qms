@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>手机录入 · 质量管理 QMS</title>
+<link rel="stylesheet" href="/assets/app.css">
+<style>
+  body { margin: 0; background: #EDF1F7; font-family: -apple-system, "Microsoft YaHei", sans-serif; color: #1F2937; }
+  .m-wrap { max-width: 560px; margin: 0 auto; padding: 22px 16px 40px; }
+  .m-head { text-align: center; margin: 18px 0 26px; }
+  .m-head h1 { font-size: 23px; color: #14315A; margin: 0 0 7px; letter-spacing: 1px; }
+  .m-head p { font-size: 13px; color: #64748B; margin: 0; }
+  .m-card { display: block; text-decoration: none; background: #fff; border: 1px solid #DCE5F0;
+    border-radius: 12px; padding: 20px 18px; margin-bottom: 14px; box-shadow: 0 2px 8px rgba(15,23,42,.04); }
+  .m-card:active { transform: scale(.99); }
+  .m-card b { display: block; font-size: 18px; color: #14315A; margin-bottom: 6px; }
+  .m-card span { font-size: 13px; color: #64748B; line-height: 1.6; }
+  .m-card i { display: inline-block; margin-top: 10px; font-style: normal; font-size: 12px; color: #2B6CB0; }
+  .m-card { min-height: 84px; }
+  .m-foot { text-align: center; font-size: 12px; color: #94A3B8; margin-top: 24px; line-height: 1.7; }
+  .m-foot a { color: #2B6CB0; text-decoration: none; }
+  .m-sub { font-size: 12px; color: #94A3B8; margin: 2px 0 18px; }
+</style>
+</head>
+<body>
+<div class="m-wrap">
+  <div class="m-head">
+    <h1>质量检验 · 手机录入</h1>
+    <p>选择要填写的报告类型</p>
+  </div>
+  <a class="m-card" href="/tplform?m=pqc&mobile=1">
+    <b>首件检验</b>
+    <span>按工序选择：注塑、装配、CNC铝件、制管、浸塑、铝材下料</span>
+    <i>进入填写 →</i>
+  </a>
+  <a class="m-card" href="/tplform?m=oqc&mobile=1">
+    <b>发货检验</b>
+    <span>按产品选择：塑料盒、浸塑端子、塑筋软管、波纹管、PVC硬管等</span>
+    <i>进入填写 →</i>
+  </a>
+  <div class="m-sub">查看与处理</div>
+  <a class="m-card" href="/todo?scope=mine">
+    <b>我的待办</b>
+    <span>按部门分组，紧急单置顶；点开即可处理</span>
+    <i>打开待办 →</i>
+  </a>
+  <a class="m-card" href="/list?m=pqc">
+    <b>查看已填单据</b>
+    <span>按单号、状态查看首件 / 发货检验记录</span>
+    <i>打开列表 →</i>
+  </a>
+  <a class="m-card" href="/">
+    <b>返回桌面版首页</b>
+    <span>看板、统计与全部功能</span>
+    <i>进入首页 →</i>
+  </a>
+  <div class="m-foot">本地版：手机与电脑需在同一局域网，地址见电脑端启动窗口<br>
+    云端版：直接使用分享链接即可</div>
+</div>
+</body>
+</html>

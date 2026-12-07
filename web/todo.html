@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>待办中心 · 质量管理 QMS</title>
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/assets/ui.css">
+<link rel="stylesheet" href="/assets/theme.css">
+</head>
+<body>
+<script src="/assets/app.js"></script>
+<script src="/assets/ui.js"></script>
+<script>
+(function () {
+  'use strict';
+  var SCOPES = { mine: '我的待办', created: '我发起的', handled: '我处理的', cc: '抄送我的' };
+  var scope = QMS.q('scope') || 'mine';
+  if (!(scope in SCOPES)) scope = 'mine';
+  var state = { seg: 'all', modules: [], status: '', overdueOnly: false, dept: '' };
+  var items = [];
+  var root = null;
+  var deptChips = [];
+
+  QMS.page('待办中心', '<b>待办中心</b>').then(function (c) {
+    root = c;
+    build();
+    load();
+  }).catch(QMS.err);
+
+  function build() {
+    var h = '<div class="page-title">' + QMS.esc(SCOPES[scope]) +
+      '<span class="sub">单人版口径：待办=等我动作；发起=我创建；处理=我审批/关闭过；抄送=我关注的单据</span></div>' +
+      '<div class="todo-seg" id="segs">' +
+      '<div class="seg" data-s="overdue">超期</div>' +
+      '<div class="seg" data-s="today">今日到期</div>' +
+      '<div class="seg on" data-s="all">全部</div>' +
+      '<span class="spacer" style="flex:1"></span>' +
+      '<span style="color:#9CA3AF;font-size:12px" id="todo-count"></span></div>' +
+      '<div class="todo-red" id="redbar"></div>' +
+      '<div class="todo-chips-row"><div class="todo-chips" id="dept-chips"></div>' +
+      '<button class="btn sm todo-filter" id="tfbtn">筛选</button></div>' +
+      '<div class="todo-layout"><div class="todo-side" id="side"></div>' +
+      '<div class="todo-main" id="main"></div></div>';
+    root.innerHTML = h;
+    document.querySelectorAll('#segs .seg').forEach(function (s) {
+      s.onclick = function () {
+        document.querySelectorAll('#segs .seg').forEach(function (x) { x.classList.remove('on'); });
+        s.classList.add('on');
+        state.seg = s.dataset.s;
+        render();
+      };
+    });
+    buildSide();
+    loadChips();
+    /* 手机端：筛选面板默认收起，按钮切换 */
+    var _tf = document.getElementById('tfbtn');
+    if (_tf) _tf.onclick = function () {
+      var s = document.getElementById('side');
+      if (!s) return;
+      s.classList.toggle('open');
+      _tf.textContent = s.classList.contains('open') ? '收起筛选' : '筛选';
+    };
+  }
+
+  /* 增补 A7：部门 chips —— 全部 / 未指派 / <各 dept>，按 urgent 降序 */
+  function loadChips() {
+    QMS.api.get('/api/assign/depts').then(function (d) {
+      deptChips = d || [];
+      var box = document.getElementById('dept-chips');
+      if (!box) return;
+      var h = '<span class="chip' + (state.dept === '' ? ' on' : '') + '" data-d="">全部</span>' +
+        '<span class="chip' + (state.dept === '__none__' ? ' on' : '') + '" data-d="__none__">未指派</span>';
+      deptChips.forEach(function (x) {
+        h += '<span class="chip' + (state.dept === x.dept ? ' on' : '') +
+          (x.urgent ? ' urgent' : '') + '" data-d="' + QMS.esc(x.dept) + '">' +
+          QMS.esc(x.dept) + '<b>' + x.pending + '</b>' +
+          (x.overdue ? '<i>超' + x.overdue + '</i>' : '') + '</span>';
+      });
+      box.innerHTML = h;
+      box.querySelectorAll('.chip').forEach(function (c) {
+        c.onclick = function () {
+          state.dept = c.dataset.d;
+          box.querySelectorAll('.chip').forEach(function (y) { y.classList.remove('on'); });
+          c.classList.add('on');
+          load();
+        };
+      });
+    }).catch(function () { });
+  }
+
+  function buildSide() {
+    var modules = [];
+    QMS.api.get('/api/nav').then(function (nav) {
+      var gmap = {};
+      nav.nav.forEach(function (g) {
+        g.items.forEach(function (it) {
+          var mm = /m=([a-z-]+)/.exec(it.url || '');
+          if (mm && mm[1] in (window.__todoModules || {})) gmap[mm[1]] = 1;
+        });
+      });
+      // 模块清单来自导航中的业务列表页
+      var known = ['feedback', 'improve', 'd8', 'fmea', 'iqc', 'ncr-i', 'pqc', 'ncr-p',
+        'fqc', 'ncr-f', 'oqc', 'ncr-o', 'stock', 'ncr-s'];
+      modules = known;
+      var labels = {};
+      nav.nav.forEach(function (g) {
+        g.items.forEach(function (it) {
+          var mm = /^\/list\?m=([a-z0-9-]+)/.exec(it.url || '');
+          if (mm && mm[1]) labels[mm[1]] = it.label;
+        });
+      });
+      window.__todoLabels = labels;
+      var statuses = ['草稿', '待确认', '已转改善', '整改中', '待验证', '已通过', '处理中',
+        '已关闭', '不属实', '待审批', 'MRP评审', '已审批'];
+      var side = document.getElementById('side');
+      side.innerHTML = '<div class="tt">模块</div><div data-ms></div>' +
+        '<div class="tt">状态</div><select id="side-status" style="width:100%;height:30px;border:1px solid #E5E7EB;border-radius:6px;padding:0 8px">' +
+        '<option value="">全部状态</option>' + statuses.map(function (s) {
+          return '<option value="' + QMS.esc(s) + '">' + QMS.esc(s) + '</option>';
+        }).join('') + '</select>' +
+        '<div class="tt">其他</div><label class="ckl"><input type="checkbox" id="side-overdue"> 只看超期</label>' +
+        '<button class="btn primary sm" id="side-apply" style="margin-top:10px;width:100%">应用筛选</button>';
+      var ms = side.querySelector('[data-ms]');
+      ms.innerHTML = known.map(function (m) {
+        return '<label class="ckl"><input type="checkbox" value="' + m + '"' +
+          (state.modules.indexOf(m) >= 0 ? ' checked' : '') + '>' + QMS.esc(labels[m] || m) + '</label>';
+      }).join('');
+      document.getElementById('side-status').onchange = function (e) { state.status = e.target.value; };
+      document.getElementById('side-overdue').onchange = function (e) { state.overdueOnly = e.target.checked; };
+      document.getElementById('side-apply').onclick = function () {
+        var ms2 = [];
+        ms.querySelectorAll('input:checked').forEach(function (x) { ms2.push(x.value); });
+        state.modules = ms2.length === known.length ? [] : ms2;
+        load();
+      };
+    }).catch(QMS.err);
+  }
+
+  function load() {
+    var main = document.getElementById('main');
+    main.innerHTML = '<div class="skl"><div></div><div></div><div></div></div>';
+    var p = { scope: scope };
+    if (state.modules.length) p.modules = state.modules.join(',');
+    if (state.status) p.status = state.status;
+    if (state.overdueOnly) p.overdue = '1';
+    if (state.dept) p.dept = state.dept;
+    QMS.api.get('/api/todo', p).then(function (d) {
+      items = d;
+      render();
+      loadChips();
+    }).catch(function (e) {
+      main.innerHTML = '<div class="card"><div class="empty"><p>' + QMS.esc(e.message) + '</p></div></div>';
+    });
+  }
+
+  function render() {
+    var today = new Date();
+    var tstr = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
+    var list = items;
+    if (state.seg === 'overdue') list = items.filter(function (x) { return x.overdue || x.due_over; });
+    else if (state.seg === 'today') list = items.filter(function (x) { return x.due === tstr; });
+
+    var nOver = items.filter(function (x) { return x.due_over; }).length;
+    var bar = document.getElementById('redbar');
+    if (nOver) {
+      bar.classList.add('on');
+      bar.innerHTML = '<b>' + nOver + ' 条已过处理期限</b>，按严重程度置顶，建议优先处理';
+    } else {
+      bar.classList.remove('on');
+    }
+    document.getElementById('todo-count').textContent = '共 ' + list.length + ' 条';
+
+    var groups = [];
+    var gmap = {};
+    list.forEach(function (x) {
+      if (!gmap[x.group]) { gmap[x.group] = []; groups.push(x.group); }
+      gmap[x.group].push(x);
+    });
+    var main = document.getElementById('main');
+    if (!list.length) {
+      main.innerHTML = '<div class="card"><div class="empty"><div class="ill"></div>' +
+        '<p>太好了，当前没有待处理事项</p>' +
+        '<button class="btn primary" onclick="location.href=\'/\'">返回首页</button></div></div>';
+      return;
+    }
+    var h = '';
+    h += '<div class="tg-head"><span class="code">单据编号</span><span class="ti">事项</span>' +
+      '<span class="dept">责任部门</span><span class="pri">紧急度</span>' +
+      '<span class="nd">状态</span><span class="dy">时效</span><span class="op">操作</span></div>';
+    groups.forEach(function (g, gi) {
+      h += '<div class="todo-group" data-gi="' + gi + '"><div class="tg-h"><span class="arw">▾</span>' +
+        QMS.esc(g) + '<span class="cnt">' + gmap[g].length + ' 条</span></div>';
+      gmap[g].forEach(function (x) {
+        var PRI = { 1: ['致命', 'p1'], 2: ['严重', 'p2'], 3: ['一般', 'p3'], 4: ['轻微', 'p4'] };
+        var pr = PRI[x.priority] || PRI[3];
+        var late = x.due_late || 0;
+        h += '<div class="tg-row' + (x.overdue ? ' over' : '') + (late ? ' dover' : '') +
+          '" data-m="' + QMS.esc(x.module) + '" data-id="' + x.id + '">' +
+          '<span class="code">' + QMS.esc(x.code || ('#' + x.id)) + '</span>' +
+          '<span class="ti">' + QMS.esc(x.title || '—') + '</span>' +
+          '<span class="dept">' + (x.assign_dept ? QMS.esc(x.assign_dept) : '<i>未指派</i>') + '</span>' +
+          '<span class="pri ' + pr[1] + '">' + pr[0] + '</span>' +
+          '<span class="nd">' + QMS.pill(x.node) + '</span>' +
+          '<span class="dy' + (late ? ' over' : '') + '">' +
+          (late ? '超 ' + late + ' 天' : '停留 ' + x.days + ' 天') + '</span>' +
+          '<button class="btn sm primary" data-handle>处理</button></div>';
+      });
+      h += '</div>';
+    });
+    main.innerHTML = h;
+    main.querySelectorAll('.tg-h').forEach(function (hd) {
+      hd.onclick = function () { hd.parentNode.classList.toggle('closed'); };
+    });
+    main.querySelectorAll('.tg-row').forEach(function (r) {
+      r.onclick = function (e) {
+        if (e.target.closest('button')) return;
+        QMS.openDetail(r.dataset.m, r.dataset.id, { onChanged: load });
+      };
+      var btn = r.querySelector('[data-handle]');
+      if (btn) btn.onclick = function (e) {
+        e.stopPropagation();
+        QMS.openDetail(r.dataset.m, r.dataset.id, { focusActions: true, onChanged: load });
+      };
+    });
+  }
+})();
+</script>
+</body>
+</html>

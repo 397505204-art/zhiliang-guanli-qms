@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>基础数据 · 质量管理 QMS</title>
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/assets/ui.css">
+<link rel="stylesheet" href="/assets/theme.css">
+</head>
+<body>
+<script src="/assets/app.js"></script>
+<script src="/assets/ui.js"></script>
+<script>
+(function () {
+  var T = QMS.q('t') || 'md_warehouse';
+  var metas = null, cur = null, root = null;
+  var state = { q: '', status: '', page: 1 };
+
+  QMS.page('基础数据', '基础数据').then(function (c) {
+    root = c;
+    return QMS.api.get('/api/meta/master');
+  }).then(function (list) {
+    metas = list;
+    build();
+    select(T);
+  }).catch(function (e) {
+    if (root) root.innerHTML = '<div class="card"><div class="empty"><p>' + QMS.esc(e.message) + '</p></div></div>';
+  });
+
+  function build() {
+    var h = '<div class="page-title">基础数据' +
+      '<span class="sub">共 15 张表，被业务单据引用时不允许删除，请改为「停用」</span></div>';
+    h += '<div class="mlayout"><div class="mlist" id="mlist">' +
+      metas.map(function (m) {
+        return '<div class="mi" data-t="' + m.t + '"><span>' + QMS.esc(m.label) + '</span>' +
+          '<span class="c" data-cnt="' + m.t + '"></span></div>';
+      }).join('') + '</div><div id="mright"></div></div>';
+    root.innerHTML = h;
+    document.querySelectorAll('#mlist .mi').forEach(function (el) {
+      el.onclick = function () { select(el.dataset.t); };
+    });
+    loadCounts();
+  }
+
+  function loadCounts() {
+    QMS.api.get('/api/stats').then(function (d) {
+      d.master.forEach(function (x) {
+        var el = document.querySelector('[data-cnt="' + x.t + '"]');
+        if (el) el.textContent = x.count;
+      });
+    }).catch(function () { });
+  }
+
+  function select(t) {
+    T = t;
+    cur = metas.filter(function (m) { return m.t === t; })[0];
+    document.querySelectorAll('#mlist .mi').forEach(function (el) {
+      el.classList.toggle('on', el.dataset.t === t);
+    });
+    state.q = ''; state.status = ''; state.page = 1;
+    history.replaceState(null, '', '/master?t=' + t);
+    var h = '<div class="card"><div class="card-h"><div class="t">' + QMS.esc(cur.label) +
+      '<span class="sub" style="margin-left:8px">共 <b id="mtotal">0</b> 条</span></div>' +
+      '<div style="display:flex;gap:8px">' +
+      '<button class="btn" id="btn-imp">导入CSV</button>' +
+      '<button class="btn" id="btn-tpl">下载模板</button>' +
+      '<button class="btn" id="btn-exp">导出CSV</button>' +
+      '<button class="btn primary" id="btn-add">＋ 新增</button></div></div>';
+    h += '<div class="toolbar">' +
+      '<input type="text" id="mq" placeholder="关键字搜索" style="width:220px">' +
+      '<select id="mst"><option value="">全部状态</option><option value="启用">启用</option><option value="停用">停用</option></select>' +
+      '<button class="btn" id="btn-search">查询</button><span class="spacer"></span>' +
+      '<span class="hint" style="color:#6B7280;font-size:12px">提示：双击行可编辑</span></div>';
+    h += '<div id="mtable"></div><div id="mpager"></div></div>';
+    document.getElementById('mright').innerHTML = h;
+
+    document.getElementById('btn-add').onclick = function () { edit(null); };
+    document.getElementById('btn-exp').onclick = function () { QMS.download('/api/export?t=' + T); };
+    document.getElementById('btn-tpl').onclick = function () { QMS.download('/api/template?t=' + T); };
+    document.getElementById('btn-imp').onclick = function () {
+      var inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = '.csv';
+      inp.onchange = function () {
+        var f = inp.files[0];
+        if (!f) return;
+        QMS.toast('正在导入…', 'info');
+        QMS.uploadCsvRaw(T, true, f).then(function (j) {
+          QMS.toast(j.msg, j.ok ? 'ok' : 'err');
+          if (j.ok) { load(); loadCounts(); }
+        }).catch(QMS.err);
+      };
+      inp.click();
+    };
+    document.getElementById('btn-search').onclick = function () {
+      state.q = document.getElementById('mq').value.trim();
+      state.status = document.getElementById('mst').value;
+      state.page = 1; load();
+    };
+    document.getElementById('mq').onkeydown = function (e) { if (e.key === 'Enter') document.getElementById('btn-search').click(); };
+    load();
+  }
+
+  function load() {
+    QMS.api.get('/api/master/rows', { t: T, q: state.q, status: state.status, page: state.page, size: 50 })
+      .then(render).catch(QMS.err);
+  }
+
+  function render(d) {
+    document.getElementById('mtotal').textContent = d.total;
+    var cols = cur.fields.slice(0, 6).map(function (f) {
+      return {
+        key: f.n, label: f.l,
+        render: function (r) {
+          var v = r[f.n];
+          if (f.n === 'status') return QMS.pill(v);
+          if (v === null || v === undefined || v === '') return '—';
+          return QMS.esc(v);
+        }
+      };
+    });
+    cols.push({
+      key: '_op', label: '操作', width: '160px', render: function (r) {
+        return '<button class="btn sm" data-edit="' + r.id + '">编辑</button> ' +
+          (r.status === '启用'
+            ? '<button class="btn sm" data-off="' + r.id + '">停用</button>'
+            : '<button class="btn sm" data-on="' + r.id + '">启用</button>') + ' ' +
+          '<button class="btn sm danger" data-del="' + r.id + '">删除</button>';
+      }
+    });
+    var box = document.getElementById('mtable');
+    box.innerHTML = '';
+    var tb = QMS.table({
+      columns: cols, rows: d.items,
+      emptyText: '该表暂无数据，点击「新增」开始维护',
+      onRow: function (id) { edit(id); }
+    });
+    box.appendChild(tb);
+    box.querySelectorAll('[data-edit]').forEach(function (b) {
+      b.onclick = function (e) { e.stopPropagation(); edit(b.dataset.edit); };
+    });
+    box.querySelectorAll('[data-del]').forEach(function (b) {
+      b.onclick = function (e) { e.stopPropagation(); del(b.dataset.del); };
+    });
+    box.querySelectorAll('[data-off]').forEach(function (b) {
+      b.onclick = function (e) { e.stopPropagation(); toggle(b.dataset.off, '停用'); };
+    });
+    box.querySelectorAll('[data-on]').forEach(function (b) {
+      b.onclick = function (e) { e.stopPropagation(); toggle(b.dataset.on, '启用'); };
+    });
+    var pg = document.getElementById('mpager');
+    pg.innerHTML = '';
+    pg.appendChild(QMS.pager(d, function (p) { state.page = p; load(); }));
+  }
+
+  function rowById(id) {
+    var rows = document.querySelectorAll('#mtable tbody tr');
+    return null;
+  }
+
+  function edit(id) {
+    var isNew = !id;
+    if (isNew) { openEdit({}, true); return; }
+    QMS.api.get('/api/master/get', { t: T, id: id }).then(function (row) {
+      openEdit(row || {}, false);
+    }).catch(QMS.err);
+  }
+
+  function openEdit(row, isNew) {
+    var wrap = document.createElement('div');
+    var grid = document.createElement('div');
+    grid.className = 'fgrid one';
+    var inputs = {};
+    cur.fields.forEach(function (f) {
+      var item = document.createElement('div');
+      item.className = 'fitem';
+      var v = row[f.n] === null || row[f.n] === undefined ? (f.d || '') : row[f.n];
+      var star = f.r ? '<span class="req">*</span>' : '';
+      var ctrl = '';
+      if (f.t === 'textarea') ctrl = '<textarea data-n="' + f.n + '">' + QMS.esc(v) + '</textarea>';
+      else if (f.t === 'select') {
+        var os = f.o.slice();
+        if (v && os.indexOf(v) < 0) os.push(v);
+        ctrl = '<select data-n="' + f.n + '">' + (f.r && f.d ? '' : '<option value="">请选择</option>') +
+          os.map(function (o) { return '<option' + (o === v ? ' selected' : '') + '>' + QMS.esc(o) + '</option>'; }).join('') +
+          '</select>';
+      } else if (f.t === 'ref') {
+        ctrl = '<select data-n="' + f.n + '" data-ref="' + f.ref + '"><option value="">请选择</option></select>';
+      } else {
+        ctrl = '<input type="' + (f.t === 'number' || f.t === 'int' ? 'number' : 'text') + '" data-n="' + f.n +
+          '" value="' + QMS.esc(v) + '">';
+      }
+      item.innerHTML = '<label>' + star + QMS.esc(f.l) + '</label><div class="fc">' + ctrl + '</div>';
+      grid.appendChild(item);
+      inputs[f.n] = item.querySelector('[data-n]');
+    });
+
+    // 质检方案：关联检验项目
+    var itemBox = null;
+    if (T === 'md_inspect_plan') {
+      itemBox = document.createElement('div');
+      itemBox.className = 'fitem full';
+      itemBox.innerHTML = '<label>关联检验项目</label><div class="fc" id="plan-items">' +
+        '<div class="hint">加载中…</div></div>';
+      grid.appendChild(itemBox);
+    }
+    wrap.appendChild(grid);
+
+    cur.fields.forEach(function (f) {
+      if (f.t !== 'ref') return;
+      QMS.loadRef(f.ref, f.n).then(function (opts) {
+        var sel = inputs[f.n];
+        var html = '<option value="">请选择</option>';
+        opts.forEach(function (o) {
+          html += '<option value="' + QMS.esc(o.value) + '"' +
+            (String(o.value) === String(row[f.n]) ? ' selected' : '') + '>' + QMS.esc(o.label) + '</option>';
+        });
+        sel.innerHTML = html;
+      }).catch(function () { });
+    });
+
+    var m = QMS.modal({
+      title: (isNew ? '新增' : '编辑') + cur.label + (row.code ? ' · ' + QMS.esc(row.code) : ''),
+      body: wrap, wide: true,
+      buttons: [
+        { text: '取消' },
+        {
+          text: '保存', cls: 'primary', onClick: function (box) {
+            var data = {};
+            var miss = [];
+            cur.fields.forEach(function (f) {
+              var el = inputs[f.n];
+              data[f.n] = (el.value || '').trim();
+              if (f.r && !data[f.n]) miss.push(f.l);
+            });
+            if (miss.length) { QMS.toast('请填写：' + miss.join('、'), 'err'); return false; }
+            if (itemBox) {
+              data._items = [];
+              itemBox.querySelectorAll('input[type=checkbox]:checked').forEach(function (c) {
+                data._items.push({ item_id: parseInt(c.value, 10) });
+              });
+            }
+            if (row.id) data.id = row.id;
+            QMS.api.post('/api/master/save?t=' + T, data).then(function (j) {
+              QMS.toast(j.msg || '保存成功');
+              m.close();
+              load(); loadCounts();
+            }).catch(function (e) { QMS.toast(e.message, 'err'); });
+            return false;
+          }
+        }
+      ]
+    });
+
+    if (itemBox) {
+      QMS.loadRef('md_inspect_item', 'item_id').then(function (opts) {
+        var box2 = document.getElementById('plan-items');
+        box2.innerHTML = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;max-height:220px;overflow:auto">' +
+          opts.map(function (o) {
+            return '<label style="display:flex;gap:6px;align-items:center;color:#374151">' +
+              '<input type="checkbox" value="' + o.value + '">' + QMS.esc(o.label) + '</label>';
+          }).join('') + '</div>';
+        if (!isNew) {
+          QMS.api.get('/api/plan_items', { id: row.id }).then(function (rows) {
+            var ids = rows.map(function (x) { return String(x.item_id); });
+            box2.querySelectorAll('input[type=checkbox]').forEach(function (c) {
+              if (ids.indexOf(c.value) >= 0) c.checked = true;
+            });
+          }).catch(function () { });
+        }
+      });
+    }
+  }
+
+  function toggle(id, status) {
+    QMS.api.post('/api/master/save?t=' + T, { id: id, status: status })
+      .then(function () {
+        QMS.toast('已' + status);
+        load();
+      }).catch(QMS.err);
+  }
+
+  function del(id) {
+    QMS.confirm('确定删除该条基础数据吗？若已被业务单据引用，系统会拦截并提示改「停用」。', '确认删除')
+      .then(function (ok) {
+        if (!ok) return;
+        QMS.api.post('/api/master/delete?t=' + T, { id: id }).then(function (j) {
+          QMS.toast(j.msg || '已删除');
+          load(); loadCounts();
+        }).catch(function (e) { QMS.toast(e.message, 'err'); });
+      });
+  }
+})();
+</script>
+</body>
+</html>
