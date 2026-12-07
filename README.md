@@ -4,6 +4,40 @@
 
 后端只用 **Python 标准库**，数据库是 **单个 SQLite 文件**，前端是 **原生 HTML/CSS/JS**，没有构建步骤、没有 npm、没有外部服务。整个目录复制到任意装了 Python 3 的电脑，双击就能跑。
 
+## 界面预览
+
+**首页：KPI、快捷办理、待办提醒**
+
+<img src="screenshots/01-home.png" width="900">
+
+**统计分析**
+
+<img src="screenshots/02-dashboard.png" width="900">
+
+**12 套报告模板，按工序 / 产品选择**
+
+<img src="screenshots/03-tpl-picker.png" width="900">
+
+**首件录入：认证标识、产品档案自动带出、逐项判定**
+
+<img src="screenshots/04-fai-form.png" width="900">
+
+**发货录入（浸塑端子模板）**
+
+<img src="screenshots/05-oqc-form.png" width="900">
+
+**A4 打印 / 另存为 PDF**
+
+<img src="screenshots/06-print.png" width="780">
+
+**检验单列表**
+
+<img src="screenshots/07-list.png" width="900">
+
+**手机端录入入口 `/m`**
+
+<img src="screenshots/08-mobile.png" width="320">
+
 ## 功能
 
 **检验业务**
